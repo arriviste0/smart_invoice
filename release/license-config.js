@@ -8,6 +8,6 @@
 window.VYAPAR_LICENSE_CONFIG = {
   SERVICE_URL: 'https://vyapar-sathi-activation.vyapar-sathi-activation.workers.dev',
   ENFORCED: true,
-  APP_VERSION: '2.0.0'
+  APP_VERSION: '2.1.0'
 };
 

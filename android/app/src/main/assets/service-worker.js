@@ -1,5 +1,5 @@
-// Offline Service Worker for Vyapar Sathi v2.0.2
-const CACHE_NAME = 'vyapar-sathi-v2.0.6';
+// Offline Service Worker for Vyapar Sathi v2.1.0
+const CACHE_NAME = 'vyapar-sathi-v2.1.0';
 const ASSETS = [
   './',
   './index.html',
