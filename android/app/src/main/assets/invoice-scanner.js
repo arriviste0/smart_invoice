@@ -584,11 +584,19 @@
     return 'pcs';
   }
 
+  function toNum(v) {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+    const cleaned = String(v == null ? '' : v).replace(/[₹$€£,\s]|Rs\.?/gi, '');
+    const n = parseFloat(cleaned);
+    return Number.isFinite(n) ? n : 0;
+  }
+
   function normalizeParsedInvoice(raw, fallbackFiles) {
+    const hint = getCompanyHint();
     const items = (Array.isArray(raw.items) ? raw.items : []).map(it => {
-      const qty = parseFloat(it.qty) || 0;
-      const rate = parseFloat(it.rate) || 0;
-      const amount = parseFloat(it.amount) || (Math.round(qty * rate * 100) / 100);
+      const qty = toNum(it.qty);
+      const rate = toNum(it.rate);
+      const amount = toNum(it.amount) || (Math.round(qty * rate * 100) / 100);
       return {
         desc: String(it.desc || it.description || '').trim(),
         hsn: String(it.hsn || '').trim(),
@@ -602,21 +610,27 @@
       };
     }).filter(it => it.desc || it.amount > 0 || it.rate > 0);
 
-    const subTotal = parseFloat(raw.subTotal) || Math.round(items.reduce((s, i) => s + (parseFloat(i.amount) || 0), 0) * 100) / 100;
-    const cgstAmount = parseFloat(raw.cgstAmount) || 0;
-    const sgstAmount = parseFloat(raw.sgstAmount) || 0;
-    const igstAmount = parseFloat(raw.igstAmount) || 0;
-    const grandTotal = parseFloat(raw.grandTotal) || Math.round((subTotal + cgstAmount + sgstAmount + igstAmount) * 100) / 100;
+    const subTotal = toNum(raw.subTotal) || Math.round(items.reduce((s, i) => s + toNum(i.amount), 0) * 100) / 100;
+    const cgstAmount = toNum(raw.cgstAmount);
+    const sgstAmount = toNum(raw.sgstAmount);
+    const igstAmount = toNum(raw.igstAmount);
+    const grandTotal = toNum(raw.grandTotal) || Math.round((subTotal + cgstAmount + sgstAmount + igstAmount) * 100) / 100;
     const paymentStatus = ['Paid', 'Partial', 'Unpaid'].includes(raw.paymentStatus) ? raw.paymentStatus : 'Unpaid';
-    const paidAmount = paymentStatus === 'Paid' ? (parseFloat(raw.paidAmount) || grandTotal) : (parseFloat(raw.paidAmount) || 0);
+    const paidAmount = paymentStatus === 'Paid' ? (toNum(raw.paidAmount) || grandTotal) : toNum(raw.paidAmount);
 
     let taxType = raw.taxType || 'gst18';
     if (!['gst18', 'gst12', 'gst5', 'gst28', 'igst18', 'none'].includes(taxType)) taxType = 'gst18';
 
+    // Default to Sales Invoice unless the company profile actually matches the buyer
+    let invoiceType = raw.invoiceType === 'purchase' ? 'purchase' : 'sale';
+    if (invoiceType === 'purchase' && !hint.name && !hint.gstin) {
+      invoiceType = 'sale';
+    }
+
     return {
       uid: 'scan_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       selected: true,
-      invoiceType: raw.invoiceType === 'purchase' ? 'purchase' : 'sale',
+      invoiceType,
       sellerName: String(raw.sellerName || '').trim(),
       sellerGstin: String(raw.sellerGstin || '').trim().toUpperCase(),
       sellerAddress: String(raw.sellerAddress || '').trim(),
@@ -661,7 +675,7 @@
     return [
       'Extract all structured invoice details from the attached invoice image(s) into strict JSON.',
       `My own business is: name="${hint.name}", gstin="${hint.gstin}".`,
-      'Classify "invoiceType" as "sale" if my business is the Seller/Billed By (or if unclear), and "purchase" if my business is the Buyer/Billed To.',
+      'Classify "invoiceType" as "purchase" ONLY if my business name or gstin clearly matches the Buyer/Billed To; otherwise ALWAYS classify "invoiceType" as "sale".',
       'Return ONLY a JSON object with this exact shape:',
       '{',
       '  "invoiceType": "sale" | "purchase",',
@@ -1441,10 +1455,10 @@
   function updateField(idx, field, value) {
     const inv = scannedInvoices[idx];
     if (!inv) return;
-    if (field === 'paidAmount' || field === 'grandTotal') inv[field] = parseFloat(value) || 0;
+    if (field === 'paidAmount' || field === 'grandTotal') inv[field] = toNum(value);
     else inv[field] = value;
     if (field === 'paymentStatus') {
-      if (value === 'Paid') inv.paidAmount = inv.grandTotal;
+      if (value === 'Paid') inv.paidAmount = toNum(inv.grandTotal);
       else if (value === 'Unpaid') inv.paidAmount = 0;
     }
     if (field === 'invoiceType' || field === 'selected') renderReviewList();
@@ -1455,8 +1469,8 @@
     if (!inv || !inv.items[rIdx]) return;
     const it = inv.items[rIdx];
     if (field === 'qty' || field === 'rate' || field === 'amount') {
-      it[field] = parseFloat(value) || 0;
-      if (field === 'qty' || field === 'rate') it.amount = Math.round(it.qty * it.rate * 100) / 100;
+      it[field] = toNum(value);
+      if (field === 'qty' || field === 'rate') it.amount = Math.round(toNum(it.qty) * toNum(it.rate) * 100) / 100;
     } else {
       it[field] = value;
     }
@@ -1480,7 +1494,7 @@
   }
 
   function recomputeScannedTotals(inv) {
-    inv.subTotal = Math.round(inv.items.reduce((s, i) => s + (parseFloat(i.amount) || 0), 0) * 100) / 100;
+    inv.subTotal = Math.round(inv.items.reduce((s, i) => s + toNum(i.amount), 0) * 100) / 100;
     const rateMap = { gst18: [9, 9, 0], gst12: [6, 6, 0], gst5: [2.5, 2.5, 0], gst28: [14, 14, 0], igst18: [0, 0, 18], none: [0, 0, 0] };
     const [cr, sr, ir] = rateMap[inv.taxType] || [0, 0, 0];
     inv.cgstAmount = Math.round(inv.subTotal * (cr / 100) * 100) / 100;
@@ -1528,27 +1542,34 @@
     const rateMap = { gst18: [9, 9, 0], gst12: [6, 6, 0], gst5: [2.5, 2.5, 0], gst28: [14, 14, 0], igst18: [0, 0, 18], none: [0, 0, 0] };
     const [cgstRate, sgstRate, igstRate] = rateMap[inv.taxType] || [0, 0, 0];
 
-    const normalizedItems = (inv.items.length ? inv.items : [{ desc: 'Material / Goods', qty: 1, rate: inv.grandTotal || 0, per: 'pcs', amount: inv.grandTotal || 0 }]).map(it => ({
-      desc: it.desc || 'Material / Goods',
-      hsn: it.hsn || '',
-      size1: it.size1 || '',
-      size2: it.size2 || '',
-      pcs: it.pcs || '',
-      qty: parseFloat(it.qty) || 1,
-      rate: parseFloat(it.rate) || 0,
-      per: it.per || 'pcs',
-      amount: parseFloat(it.amount) || Math.round((parseFloat(it.qty) || 1) * (parseFloat(it.rate) || 0) * 100) / 100
-    }));
+    const normalizedItems = (inv.items && inv.items.length ? inv.items : [{ desc: 'Material / Goods', qty: 1, rate: toNum(inv.grandTotal), per: 'pcs', amount: toNum(inv.grandTotal) }]).map(it => {
+      const qty = toNum(it.qty) || 1;
+      const rate = toNum(it.rate);
+      const amt = toNum(it.amount) || Math.round(qty * rate * 100) / 100;
+      return {
+        desc: String(it.desc || 'Material / Goods').trim() || 'Material / Goods',
+        hsn: String(it.hsn || '').trim(),
+        size1: it.size1 || '',
+        size2: it.size2 || '',
+        pcs: it.pcs || '',
+        qty,
+        rate,
+        per: it.per || 'pcs',
+        amount: amt
+      };
+    });
 
     const subTotal = Math.round(normalizedItems.reduce((s, i) => s + i.amount, 0) * 100) / 100;
-    const cgstAmount = inv.cgstAmount || Math.round(subTotal * (cgstRate / 100) * 100) / 100;
-    const sgstAmount = inv.sgstAmount || Math.round(subTotal * (sgstRate / 100) * 100) / 100;
-    const igstAmount = inv.igstAmount || Math.round(subTotal * (igstRate / 100) * 100) / 100;
+    const cgstAmount = toNum(inv.cgstAmount) || Math.round(subTotal * (cgstRate / 100) * 100) / 100;
+    const sgstAmount = toNum(inv.sgstAmount) || Math.round(subTotal * (sgstRate / 100) * 100) / 100;
+    const igstAmount = toNum(inv.igstAmount) || Math.round(subTotal * (igstRate / 100) * 100) / 100;
     const unrounded = subTotal + cgstAmount + sgstAmount + igstAmount;
-    const grandTotal = inv.grandTotal > 0 ? inv.grandTotal : Math.round(unrounded);
+    const parsedGrand = toNum(inv.grandTotal);
+    const grandTotal = parsedGrand > 0 ? parsedGrand : Math.round(unrounded);
     const roundOff = Math.round((grandTotal - unrounded) * 100) / 100;
-    const paidAmount = inv.paymentStatus === 'Paid' ? grandTotal : (parseFloat(inv.paidAmount) || 0);
+    const paidAmount = inv.paymentStatus === 'Paid' ? grandTotal : toNum(inv.paidAmount);
     const status = paidAmount >= grandTotal && grandTotal > 0 ? 'Paid' : (paidAmount > 0 ? 'Partial' : 'Unpaid');
+    const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(inv.date || '')) ? inv.date : new Date().toISOString().split('T')[0];
 
     if (inv.invoiceType === 'purchase') {
       const supName = inv.partyName || inv.sellerName || 'Supplier';
@@ -1573,7 +1594,7 @@
       purchases.unshift({
         id: 'pur_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
         billNo: inv.invoiceNo || ('PUR-' + Date.now().toString().slice(-4)),
-        date: inv.date,
+        date: safeDate,
         supplierName: existingSup ? existingSup.name : supName,
         supplierGstin: inv.partyGstin || inv.sellerGstin || '',
         supplierAddr: inv.partyAddress || inv.sellerAddress || '',
@@ -1674,7 +1695,7 @@
         showBankDetails: companyProfile.showBankDetails !== false,
         buyerName: finalBuyerName,
         invoiceNo: inv.invoiceNo || (typeof getNextInvoiceNumber === 'function' ? getNextInvoiceNumber() : ''),
-        date: inv.date,
+        date: safeDate,
         address: inv.partyAddress || '',
         placeOfSupply: inv.placeOfSupply || '',
         transportMode: inv.transportMode || '',
@@ -1736,20 +1757,41 @@
     if (typeof showToast === 'function') showToast('Cancelled all scanned uploads');
   }
 
+  function resetInvoiceListFilters() {
+    const s = document.getElementById('bill-search-input');
+    const f = document.getElementById('bill-filter-status');
+    if (s) s.value = '';
+    if (f) f.value = 'ALL';
+  }
+
   function saveOne(idx) {
     const inv = scannedInvoices[idx];
     if (!inv) return;
-    const sum = applyAndSaveInvoice(inv);
-    persistAndRefreshAll();
-    scannedInvoices.splice(idx, 1);
-    renderReviewList();
-    const parts = [];
-    if (sum.newClients) parts.push(`${sum.newClients} new client`);
-    if (sum.newSuppliers) parts.push(`${sum.newSuppliers} new supplier`);
-    if (sum.newStock) parts.push(`${sum.newStock} new stock item`);
-    if (sum.updatedStock) parts.push(`${sum.updatedStock} stock updated`);
-    if (typeof showToast === 'function') showToast('Saved & synced' + (parts.length ? ': ' + parts.join(', ') : ''));
-    if (!scannedInvoices.length && typeof switchView === 'function') switchView(inv.invoiceType === 'purchase' ? 'inventory' : 'bills');
+    try {
+      const sum = applyAndSaveInvoice(inv);
+      resetInvoiceListFilters();
+      persistAndRefreshAll();
+      scannedInvoices.splice(idx, 1);
+      if (!scannedInvoices.length) {
+        queuedFiles.forEach(f => { if (f.previewUrl) URL.revokeObjectURL(f.previewUrl); });
+        queuedFiles = [];
+        renderQueue();
+      }
+      renderReviewList();
+      const parts = [];
+      if (sum.newClients) parts.push(`${sum.newClients} new client`);
+      if (sum.newSuppliers) parts.push(`${sum.newSuppliers} new supplier`);
+      if (sum.newStock) parts.push(`${sum.newStock} new stock item`);
+      if (sum.updatedStock) parts.push(`${sum.updatedStock} stock updated`);
+      const targetLabel = inv.invoiceType === 'purchase' ? 'Saved to Purchases & Stock' : 'Saved to Tax Invoices';
+      if (typeof showToast === 'function') showToast(targetLabel + (parts.length ? ': ' + parts.join(', ') : ''));
+      if (!scannedInvoices.length && typeof switchView === 'function') {
+        switchView(inv.invoiceType === 'purchase' ? 'inventory' : 'bills');
+      }
+    } catch (err) {
+      setStatus('Could not save invoice: ' + (err && err.message ? err.message : err), false, true);
+      alert('Could not save invoice: ' + (err && err.message ? err.message : err));
+    }
   }
 
   function saveAllScanned() {
@@ -1758,20 +1800,36 @@
       alert('Select at least one invoice to save.');
       return;
     }
-    const totals = { count: 0, newClients: 0, newSuppliers: 0, newStock: 0, updatedStock: 0 };
-    selected.forEach(inv => {
-      const s = applyAndSaveInvoice(inv);
-      totals.count++;
-      totals.newClients += s.newClients;
-      totals.newSuppliers += s.newSuppliers;
-      totals.newStock += s.newStock;
-      totals.updatedStock += s.updatedStock;
-    });
-    persistAndRefreshAll();
-    scannedInvoices = scannedInvoices.filter(x => !x.selected);
-    renderReviewList();
-    setStatus(`Saved ${totals.count} invoice(s) — ${totals.newClients} new client(s), ${totals.newSuppliers} new supplier(s), ${totals.newStock} new stock item(s), ${totals.updatedStock} stock update(s).`, false, false);
-    if (typeof showToast === 'function') showToast(`Saved ${totals.count} scanned invoice(s) & synced stock/ledger!`);
+    try {
+      const totals = { count: 0, sales: 0, purchases: 0, newClients: 0, newSuppliers: 0, newStock: 0, updatedStock: 0 };
+      selected.forEach(inv => {
+        const s = applyAndSaveInvoice(inv);
+        totals.count++;
+        if (inv.invoiceType === 'purchase') totals.purchases++;
+        else totals.sales++;
+        totals.newClients += s.newClients;
+        totals.newSuppliers += s.newSuppliers;
+        totals.newStock += s.newStock;
+        totals.updatedStock += s.updatedStock;
+      });
+      resetInvoiceListFilters();
+      persistAndRefreshAll();
+      scannedInvoices = scannedInvoices.filter(x => !x.selected);
+      if (!scannedInvoices.length) {
+        queuedFiles.forEach(f => { if (f.previewUrl) URL.revokeObjectURL(f.previewUrl); });
+        queuedFiles = [];
+        renderQueue();
+      }
+      renderReviewList();
+      setStatus(`Saved ${totals.count} invoice(s) — ${totals.newClients} new client(s), ${totals.newSuppliers} new supplier(s), ${totals.newStock} new stock item(s), ${totals.updatedStock} stock update(s).`, false, false);
+      if (typeof showToast === 'function') showToast(`Saved ${totals.count} scanned invoice(s) & synced stock/ledger!`);
+      if (!scannedInvoices.length && typeof switchView === 'function') {
+        switchView(totals.sales > 0 ? 'bills' : 'inventory');
+      }
+    } catch (err) {
+      setStatus('Could not save batch: ' + (err && err.message ? err.message : err), false, true);
+      alert('Could not save scanned invoices: ' + (err && err.message ? err.message : err));
+    }
   }
 
   document.addEventListener('DOMContentLoaded', () => {
