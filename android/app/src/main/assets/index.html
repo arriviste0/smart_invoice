@@ -2677,8 +2677,8 @@
               </div>
             </div>
             <datalist id="groq-model-options">
-              <option value="meta-llama/llama-4-scout-17b-16e-instruct">Llama 4 Scout 17B Vision (Recommended)</option>
-              <option value="meta-llama/llama-4-maverick-17b-128e-instruct">Llama 4 Maverick 17B Vision</option>
+              <option value="qwen/qwen3.8-27b">Qwen 3.8 27B Vision (Recommended)</option>
+              <option value="meta-models/muse-spark-open">Meta Muse Spark Open Vision</option>
             </datalist>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
               <div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;">
@@ -2689,7 +2689,7 @@
                     <input type="password" id="scan_groq_api_key" class="form-control" style="padding:6px 8px;font-size:0.8rem;" placeholder="GROQ_API_KEY (gsk_... or leave blank for Worker proxy)" onchange="InvoiceScanner.saveInlineGroqInputs()">
                     <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:0.74rem;" onclick="InvoiceScanner.toggleKeyVisibility('scan_groq_api_key', this)">Show</button>
                   </div>
-                  <input type="text" id="scan_groq_model" list="groq-model-options" class="form-control" style="padding:6px 8px;font-size:0.8rem;" placeholder="GROQ_MODEL (e.g. meta-llama/llama-4-scout-17b-16e-instruct)" onchange="InvoiceScanner.saveInlineGroqInputs()">
+                  <input type="text" id="scan_groq_model" list="groq-model-options" class="form-control" style="padding:6px 8px;font-size:0.8rem;" placeholder="GROQ_MODEL (e.g. qwen/qwen3.8-27b)" onchange="InvoiceScanner.saveInlineGroqInputs()">
                 </div>
                 <button type="button" class="btn btn-primary" onclick="InvoiceScanner.runScan('api')">Scan with Groq API</button>
               </div>
@@ -3699,7 +3699,7 @@
               </div>
               <div class="form-group">
                 <label>Groq Vision Model (GROQ_MODEL)</label>
-                <input type="text" id="cfg_groq_model" list="groq-model-options" class="form-control" placeholder="meta-llama/llama-4-scout-17b-16e-instruct">
+                <input type="text" id="cfg_groq_model" list="groq-model-options" class="form-control" placeholder="qwen/qwen3.8-27b">
               </div>
               <div class="form-group">
                 <label>Local PaddleOCR Server URL</label>

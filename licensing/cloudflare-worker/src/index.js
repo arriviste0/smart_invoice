@@ -81,7 +81,7 @@ async function ocrGroqProxy(request, env) {
   const record = await env.DB.prepare('SELECT status FROM devices WHERE device_id = ?').bind(body.deviceId).first();
   if (!record || record.status !== 'active') return json({ error: 'Device is not approved for API scanning.' }, 403);
 
-  const model = clean(body.model, 120) || env.GROQ_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
+  const model = clean(body.model, 120) || env.GROQ_MODEL || 'qwen/qwen3.8-27b';
   if (!Array.isArray(body.messages) || !body.messages.length) return json({ error: 'Missing messages.' }, 400);
 
   const groqResp = await fetch('https://api.groq.com/openai/v1/chat/completions', {

@@ -5,11 +5,15 @@
   const SETTINGS_KEY = 'vyapar_ocr_settings_v1';
   const DEFAULT_SETTINGS = {
     groqApiKey: '',
-    groqModel: 'meta-llama/llama-4-scout-17b-16e-instruct',
+    groqModel: 'qwen/qwen3.8-27b',
     paddleUrl: 'http://127.0.0.1:8765',
     autoAddNewStock: true,
     autoSyncStockQty: true
   };
+  const DEPRECATED_GROQ_MODELS = new Set([
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'meta-llama/llama-4-maverick-17b-128e-instruct'
+  ]);
 
   let queuedFiles = [];
   let scannedInvoices = [];
@@ -22,7 +26,9 @@
       const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       const merged = Object.assign({}, DEFAULT_SETTINGS, baked, parsed || {});
       if (!merged.groqApiKey && baked.groqApiKey) merged.groqApiKey = baked.groqApiKey;
-      if (!merged.groqModel && baked.groqModel) merged.groqModel = baked.groqModel;
+      if (!merged.groqModel || DEPRECATED_GROQ_MODELS.has(merged.groqModel)) {
+        merged.groqModel = (baked.groqModel && !DEPRECATED_GROQ_MODELS.has(baked.groqModel)) ? baked.groqModel : DEFAULT_SETTINGS.groqModel;
+      }
       if (!merged.paddleUrl && baked.paddleUrl) merged.paddleUrl = baked.paddleUrl;
       return merged;
     } catch (_) {
@@ -507,7 +513,7 @@
     ].join('\n');
 
     const content = [{ type: 'text', text: prompt }];
-    dataUrls.slice(0, 5).forEach(url => {
+    dataUrls.slice(0, 3).forEach(url => {
       content.push({ type: 'image_url', image_url: { url } });
     });
 

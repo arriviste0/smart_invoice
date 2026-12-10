@@ -22,7 +22,7 @@ foreach ($raw in Get-Content -LiteralPath $EnvPath) {
 
 $config = [ordered]@{
   groqApiKey = $envMap['GROQ_API_KEY']
-  groqModel  = if ($envMap['GROQ_MODEL']) { $envMap['GROQ_MODEL'] } else { 'meta-llama/llama-4-scout-17b-16e-instruct' }
+  groqModel  = if ($envMap['GROQ_MODEL']) { $envMap['GROQ_MODEL'] } else { 'qwen/qwen3.8-27b' }
   paddleUrl  = if ($envMap['PADDLE_OCR_URL']) { $envMap['PADDLE_OCR_URL'] } else { 'http://127.0.0.1:8765' }
 }
 
