@@ -24,6 +24,8 @@ Copy the database ID shown by the last command into a new `wrangler.toml` file m
 npx wrangler d1 execute vyapar-sathi-activation --remote --file=schema.sql
 # Create a long random value, keep it private, then paste it when prompted.
 npx wrangler secret put ADMIN_TOKEN
+# Optional: store your Groq API key on the Worker so approved devices can scan invoices without embedding the key in the APK/EXE.
+npx wrangler secret put GROQ_API_KEY
 npx wrangler deploy
 ```
 

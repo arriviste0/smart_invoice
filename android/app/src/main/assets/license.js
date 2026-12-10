@@ -124,6 +124,7 @@
 
   window.LicenseGate = {
     start(fn) { startup = fn; verify(); },
-    retry() { verify(); }
+    retry() { verify(); },
+    getDeviceId
   };
 }());

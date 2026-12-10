@@ -1,4 +1,8 @@
 # Private keys, signing configs, and local tokens
+.env
+.env.*
+!.env.example
+**/ocr-config.js
 *KEEP-PRIVATE*
 *.keystore
 *.jks

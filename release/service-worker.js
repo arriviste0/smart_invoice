@@ -1,5 +1,5 @@
 // Offline Service Worker for Vyapar Sathi v2.0.2
-const CACHE_NAME = 'vyapar-sathi-v2.0.5';
+const CACHE_NAME = 'vyapar-sathi-v2.0.6';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const ASSETS = [
   './payment-ageing.js',
   './xlsx.full.min.js',
   './exports.js',
+  './invoice-scanner.js',
   './manifest.json',
   './assets/app-launcher-192.png',
   './assets/app-launcher-512.png'

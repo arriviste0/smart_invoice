@@ -102,7 +102,17 @@ public class MainActivity extends Activity {
                 try {
                     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("application/json");
+                    String[] acceptTypes = params != null ? params.getAcceptTypes() : null;
+                    boolean wantsJsonOnly = acceptTypes != null && acceptTypes.length == 1 && acceptTypes[0].toLowerCase().contains("json");
+                    if (wantsJsonOnly) {
+                        intent.setType("application/json");
+                    } else {
+                        intent.setType("*/*");
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "application/pdf", "application/json", "text/plain"});
+                    }
+                    if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
                     startActivityForResult(intent, OPEN_FILE_REQUEST);
                     return true;
                 } catch (ActivityNotFoundException e) {
@@ -147,8 +157,18 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == OPEN_FILE_REQUEST && fileChooserCallback != null) {
-            Uri[] result = resultCode == RESULT_OK && data != null && data.getData() != null
-                    ? new Uri[]{data.getData()} : null;
+            Uri[] result = null;
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                    int count = data.getClipData().getItemCount();
+                    result = new Uri[count];
+                    for (int i = 0; i < count; i++) {
+                        result[i] = data.getClipData().getItemAt(i).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    result = new Uri[]{data.getData()};
+                }
+            }
             fileChooserCallback.onReceiveValue(result);
             fileChooserCallback = null;
         } else if (requestCode == SAVE_FILE_REQUEST) {

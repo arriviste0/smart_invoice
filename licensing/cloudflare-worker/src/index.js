@@ -72,11 +72,41 @@ async function adminRequest(request, env, path) {
   return json({ error: 'Not found.' }, 404);
 }
 
+async function ocrGroqProxy(request, env) {
+  if (!env.GROQ_API_KEY) return json({ error: 'GROQ_API_KEY is not configured on the Worker.' }, 503);
+  let body;
+  try { body = await request.json(); } catch (_) { return json({ error: 'Invalid JSON.' }, 400); }
+  if (!isValidDeviceId(body.deviceId)) return json({ error: 'Invalid device code.' }, 400);
+
+  const record = await env.DB.prepare('SELECT status FROM devices WHERE device_id = ?').bind(body.deviceId).first();
+  if (!record || record.status !== 'active') return json({ error: 'Device is not approved for API scanning.' }, 403);
+
+  const model = clean(body.model, 120) || env.GROQ_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
+  if (!Array.isArray(body.messages) || !body.messages.length) return json({ error: 'Missing messages.' }, 400);
+
+  const groqResp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'authorization': `Bearer ${env.GROQ_API_KEY}`
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.1,
+      response_format: { type: 'json_object' },
+      messages: body.messages
+    })
+  });
+  const data = await groqResp.json().catch(() => ({}));
+  return json(data, groqResp.status);
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') return new Response(null, { headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS', 'access-control-allow-headers': 'authorization, content-type' } });
     const path = new URL(request.url).pathname;
     if (request.method === 'POST' && path === '/v1/activation/request') return clientRequest(request, env);
+    if (request.method === 'POST' && path === '/v1/ocr/groq') return ocrGroqProxy(request, env);
     if (path.startsWith('/v1/admin/')) return adminRequest(request, env, path);
     return json({ error: 'Not found.' }, 404);
   }

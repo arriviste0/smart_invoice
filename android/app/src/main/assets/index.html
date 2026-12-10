@@ -2634,6 +2634,78 @@
           </div>
         </div>
 
+        <!-- Entry Mode Switch: Manual Entry vs Upload / Scan Invoice -->
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;background:#f8fafc;padding:8px;border-radius:10px;border:1px solid #cbd5e1;">
+          <button type="button" id="mode-btn-manual" class="btn btn-primary" style="flex:1;min-width:150px;font-weight:700;" onclick="InvoiceScanner.setCreateEntryMode('manual')">
+            Manual Entry
+          </button>
+          <button type="button" id="mode-btn-upload" class="btn btn-secondary" style="flex:1;min-width:150px;font-weight:700;" onclick="InvoiceScanner.setCreateEntryMode('upload')">
+            Upload / Scan Invoice (AI / OCR)
+          </button>
+        </div>
+
+        <!-- Upload / Scan Invoice Workspace -->
+        <div id="bill-upload-panel" style="display:none;margin-bottom:14px;">
+          <div id="scan-drop-zone" style="border:2px dashed #94a3b8;border-radius:12px;padding:20px;text-align:center;background:#f8fafc;margin-bottom:12px;">
+            <div style="font-weight:800;font-size:0.98rem;color:#0f172a;margin-bottom:4px;">Upload or Scan Single / Multiple Invoices</div>
+            <div style="font-size:0.8rem;color:#64748b;margin-bottom:12px;">Supports photos (JPG, PNG, WebP) and PDFs. Automatically detects clients/suppliers, adds new stock items, updates quantities, and syncs the ledger.</div>
+            <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" onclick="document.getElementById('scan-file-input').click()">Choose File(s) / PDF</button>
+              <button type="button" class="btn btn-accent" onclick="InvoiceScanner.openCameraCapture()">Scan with Camera</button>
+              <button type="button" class="btn btn-secondary" onclick="InvoiceScanner.clearQueue()">Clear</button>
+            </div>
+            <input type="file" id="scan-file-input" accept="image/*,.pdf,application/pdf" multiple style="display:none;" onchange="InvoiceScanner.addFiles(this.files); this.value='';">
+            <input type="file" id="scan-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="InvoiceScanner.addFiles(this.files); this.value='';">
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+            <span id="scan-queue-count" style="font-size:0.82rem;font-weight:700;color:#334155;">No documents selected</span>
+            <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:#334155;cursor:pointer;">
+              <input type="checkbox" id="scan-combine-pages">
+              Combine all uploaded pages into one invoice
+            </label>
+          </div>
+          <div id="scan-file-queue" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-bottom:12px;"></div>
+
+          <!-- Choose API (Groq) or Local (PaddleOCR) after upload -->
+          <div id="scan-engine-choice" style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;padding:14px;margin-bottom:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+              <span style="font-weight:800;font-size:0.88rem;color:#0f172a;">OCR Engine &amp; Groq ENV / Model Settings</span>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 10px;font-size:0.76rem;" onclick="document.getElementById('scan-env-file-input').click()" title="Load GROQ_API_KEY and GROQ_MODEL from a .env file">Load .env</button>
+                <input type="file" id="scan-env-file-input" accept=".env,.txt,text/plain" style="display:none;" onchange="if(this.files[0]) InvoiceScanner.importEnvFile(this.files[0]); this.value='';">
+              </div>
+            </div>
+            <datalist id="groq-model-options">
+              <option value="meta-llama/llama-4-scout-17b-16e-instruct">Llama 4 Scout 17B Vision (Recommended)</option>
+              <option value="meta-llama/llama-4-maverick-17b-128e-instruct">Llama 4 Maverick 17B Vision</option>
+            </datalist>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
+              <div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;">
+                <div style="font-weight:800;font-size:0.9rem;color:#0f172a;">API — Groq Vision</div>
+                <div style="font-size:0.76rem;color:#64748b;">Cloud AI vision extraction for printed &amp; handwritten bills, GST tables, and multi-page layouts.</div>
+                <div id="scan-groq-key-box" style="display:flex;flex-direction:column;gap:6px;">
+                  <div style="display:flex;gap:6px;">
+                    <input type="password" id="scan_groq_api_key" class="form-control" style="padding:6px 8px;font-size:0.8rem;" placeholder="GROQ_API_KEY (gsk_... or leave blank for Worker proxy)" onchange="InvoiceScanner.saveInlineGroqInputs()">
+                    <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:0.74rem;" onclick="InvoiceScanner.toggleKeyVisibility('scan_groq_api_key', this)">Show</button>
+                  </div>
+                  <input type="text" id="scan_groq_model" list="groq-model-options" class="form-control" style="padding:6px 8px;font-size:0.8rem;" placeholder="GROQ_MODEL (e.g. meta-llama/llama-4-scout-17b-16e-instruct)" onchange="InvoiceScanner.saveInlineGroqInputs()">
+                </div>
+                <button type="button" class="btn btn-primary" onclick="InvoiceScanner.runScan('api')">Scan with Groq API</button>
+              </div>
+              <div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;">
+                <div style="font-weight:800;font-size:0.9rem;color:#0f172a;">Local — PaddleOCR</div>
+                <div style="font-size:0.76rem;color:#64748b;">100% offline local OCR via <code>scripts/Start-PaddleOCR.bat</code> (with automatic browser OCR fallback).</div>
+                <span id="paddle-health-badge" style="font-size:0.74rem;font-weight:700;padding:4px 8px;border-radius:6px;background:#fef3c7;color:#92400e;">Checking local PaddleOCR server...</span>
+                <button type="button" class="btn btn-accent" onclick="InvoiceScanner.runScan('local')">Scan Locally (PaddleOCR)</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="scan-status-banner" style="display:none;padding:10px 14px;border-radius:8px;border:1px solid #bfdbfe;font-size:0.84rem;font-weight:600;margin-bottom:12px;"></div>
+          <div id="scan-review-container"></div>
+        </div>
+
         <form id="bill-form" onsubmit="event.preventDefault(); saveCurrentBill();">
           
           <!-- Billed By / Company Name Section (Editable for ANY Company) -->
@@ -3609,6 +3681,32 @@
               </div>
             </div>
             <button class="btn btn-primary" style="margin-top: 12px;" onclick="saveCompanyProfile()">Save Profile</button>
+          </div>
+
+          <!-- Invoice Scanner & OCR Settings -->
+          <div class="card" style="margin-top: 16px;">
+            <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+              <span>Invoice Scanner &amp; OCR (Groq API &amp; Local PaddleOCR)</span>
+              <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 10px;font-size:0.76rem;" onclick="document.getElementById('scan-env-file-input').click()">Load .env</button>
+            </div>
+            <div class="form-grid">
+              <div class="form-group" style="grid-column: 1 / -1;">
+                <label>Groq API Key (GROQ_API_KEY)</label>
+                <div style="display:flex;gap:6px;">
+                  <input type="password" id="cfg_groq_api_key" class="form-control" placeholder="gsk_...">
+                  <button type="button" class="btn btn-secondary btn-sm" style="padding:0 12px;" onclick="InvoiceScanner.toggleKeyVisibility('cfg_groq_api_key', this)">Show</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Groq Vision Model (GROQ_MODEL)</label>
+                <input type="text" id="cfg_groq_model" list="groq-model-options" class="form-control" placeholder="meta-llama/llama-4-scout-17b-16e-instruct">
+              </div>
+              <div class="form-group">
+                <label>Local PaddleOCR Server URL</label>
+                <input type="text" id="cfg_paddle_url" class="form-control" placeholder="http://127.0.0.1:8765">
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary" style="margin-top: 12px;" onclick="InvoiceScanner.saveOcrSettingsFromForm()">Save Scanner Settings</button>
           </div>
         </div>
 
@@ -5399,6 +5497,7 @@
     function editBillById(id) {
       const b = bills.find(item => item.id === id);
       if (!b) return;
+      if (window.InvoiceScanner) InvoiceScanner.setCreateEntryMode('manual');
 
       editingBillId = b.id;
       const titleEl = document.getElementById('bill-form-title');
@@ -9901,13 +10000,30 @@
         e.target.classList.remove('active');
         if (e.target.id === 'inventory-modal') editingInventoryId = null;
         if (e.target.id === 'purchase-preview-modal') currentPreviewPurchase = null;
+        if (e.target.id === 'scan-camera-modal' && window.InvoiceScanner) InvoiceScanner.closeCameraCapture();
       }
     });
   </script>
+  <!-- Camera Scan Modal -->
+  <div id="scan-camera-modal" class="modal-overlay">
+    <div class="modal-box" style="max-width:540px;">
+      <div class="modal-header">
+        <span class="modal-title">Scan Invoice Page</span>
+        <button type="button" class="modal-close-btn" onclick="InvoiceScanner.closeCameraCapture()">&times;</button>
+      </div>
+      <video id="scan-camera-video" autoplay playsinline style="width:100%;border-radius:8px;background:#0f172a;max-height:360px;"></video>
+      <div style="display:flex;gap:8px;margin-top:12px;">
+        <button type="button" class="btn btn-secondary" style="flex:1;" onclick="InvoiceScanner.closeCameraCapture()">Done</button>
+        <button type="button" class="btn btn-primary" style="flex:1;" onclick="InvoiceScanner.snapCameraPhoto()">Capture Page</button>
+      </div>
+    </div>
+  </div>
   <script src="custom-units.js"></script>
   <script src="payment-ageing.js"></script>
   <script src="xlsx.full.min.js"></script>
   <script src="exports.js"></script>
+  <script src="ocr-config.js"></script>
+  <script src="invoice-scanner.js"></script>
 </body>
 </html>
 

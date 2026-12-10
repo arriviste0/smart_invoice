@@ -16,9 +16,30 @@ const MIME_TYPES = {
 };
 
 const WEB_ROOT = path.join(__dirname, '..', 'web');
+const ENV_PATH = path.join(__dirname, '..', '.env');
+
+function readLocalEnv() {
+  if (!fs.existsSync(ENV_PATH)) return {};
+  const out = {};
+  for (const raw of fs.readFileSync(ENV_PATH, 'utf8').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const k = line.slice(0, eq).trim().toUpperCase();
+    const v = line.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+    if (['GROQ_API_KEY', 'GROQ_MODEL', 'PADDLE_OCR_URL'].includes(k) && v) out[k] = v;
+  }
+  return out;
+}
 
 const server = http.createServer((req, res) => {
   let reqPath = req.url.split('?')[0];
+  if (reqPath === '/__ocr/env') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(readLocalEnv()));
+    return;
+  }
   if (reqPath === '/' || reqPath === '') reqPath = '/index.html';
 
   const safePath = path.normalize(reqPath).replace(/^(\.\.[\/\\])+/, '');
