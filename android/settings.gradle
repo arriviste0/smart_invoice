@@ -1,0 +1,3 @@
+rootProject.name = "AnnapurnaBilling"
+include ':app'
+

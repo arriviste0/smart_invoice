@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e3a8a" />
+      <stop offset="100%" stop-color="#0f172a" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  
+  <!-- Rounded Base Background -->
+  <rect width="512" height="512" rx="110" fill="url(#bg)"/>
+  
+  <!-- Outer Ring Accent -->
+  <rect x="24" y="24" width="464" height="464" rx="90" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="4"/>
+
+  <!-- Invoice Sheet / Document -->
+  <g filter="url(#shadow)">
+    <path d="M140 100 H330 L372 142 V412 H140 Z" fill="#ffffff" rx="12"/>
+    <path d="M330 100 V142 H372 Z" fill="#e2e8f0"/>
+    
+    <!-- Top Header Bar on Bill -->
+    <rect x="165" y="145" width="145" height="18" rx="4" fill="#1e3a8a"/>
+    <rect x="165" y="175" width="100" height="8" rx="3" fill="#94a3b8"/>
+    
+    <!-- Bill Items Rows -->
+    <rect x="165" y="210" width="182" height="6" rx="3" fill="#cbd5e1"/>
+    <rect x="165" y="235" width="182" height="6" rx="3" fill="#e2e8f0"/>
+    <rect x="165" y="260" width="182" height="6" rx="3" fill="#e2e8f0"/>
+    <rect x="165" y="285" width="182" height="6" rx="3" fill="#e2e8f0"/>
+    
+    <!-- Divider -->
+    <line x1="165" y1="315" x2="347" y2="315" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4,4"/>
+    
+    <!-- Total highlight -->
+    <rect x="240" y="335" width="107" height="20" rx="6" fill="#10b981"/>
+    <rect x="165" y="340" width="60" height="10" rx="3" fill="#64748b"/>
+    <rect x="165" y="375" width="90" height="8" rx="3" fill="#94a3b8"/>
+  </g>
+  
+  <!-- ATC Badge / Stamp -->
+  <g filter="url(#shadow)">
+    <circle cx="360" cy="360" r="64" fill="url(#gold)"/>
+    <circle cx="360" cy="360" r="54" fill="none" stroke="#ffffff" stroke-width="3" stroke-dasharray="6,4"/>
+    <text x="360" y="374" font-family="system-ui, -apple-system, sans-serif" font-size="28" font-weight="900" fill="#78350f" text-anchor="middle">ATC</text>
+  </g>
+</svg>
+

@@ -1,0 +1,26 @@
+# Private keys, signing configs, and local tokens
+*KEEP-PRIVATE*
+*.keystore
+*.jks
+licensing/access-manager/portable/access-manager.settings.json
+licensing/cloudflare-worker/wrangler.toml
+
+# Android build outputs and local Gradle cache
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# .NET build artifacts
+desktop/bin/
+desktop/obj/
+licensing/access-manager/bin/
+licensing/access-manager/obj/
+
+# Cloudflare Worker dependencies and local Wrangler state
+licensing/cloudflare-worker/node_modules/
+licensing/cloudflare-worker/.wrangler/
+
+# Scratch tools, SDKs, and logs
+scratch/
+*.log

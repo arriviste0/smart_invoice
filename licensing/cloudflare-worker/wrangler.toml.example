@@ -1,0 +1,11 @@
+name = "vyapar-sathi-activation"
+main = "src/index.js"
+compatibility_date = "2026-11-11"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vyapar-sathi-activation"
+database_id = "PUT_YOUR_D1_DATABASE_ID_HERE"
+
+[vars]
+OFFLINE_GRACE_DAYS = "30"

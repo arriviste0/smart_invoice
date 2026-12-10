@@ -1,0 +1,12 @@
+{
+  "name": "vyapar-sathi-activation",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create vyapar-sathi-activation",
+    "db:migrate": "wrangler d1 execute vyapar-sathi-activation --remote --file=schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

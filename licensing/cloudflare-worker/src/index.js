@@ -1,0 +1,83 @@
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': 'no-store' }
+});
+
+function isValidDeviceId(value) {
+  return typeof value === 'string' && /^[a-z]+-[A-Za-z0-9_-]{16,160}$/.test(value);
+}
+
+function clean(value, limit) {
+  return typeof value === 'string' ? value.replace(/[\x00-\x1f<>]/g, '').slice(0, limit) : '';
+}
+
+function authorized(request, env) {
+  const token = request.headers.get('authorization') || '';
+  return env.ADMIN_TOKEN && token.length === env.ADMIN_TOKEN.length + 7 && token === `Bearer ${env.ADMIN_TOKEN}`;
+}
+
+function graceUntil(days) {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString();
+}
+
+async function clientRequest(request, env) {
+  let body;
+  try { body = await request.json(); } catch (_) { return json({ error: 'Invalid JSON.' }, 400); }
+  if (!isValidDeviceId(body.deviceId)) return json({ error: 'Invalid device code.' }, 400);
+  const now = new Date().toISOString();
+  const deviceId = body.deviceId;
+  const platform = clean(body.platform, 40);
+  const version = clean(body.appVersion, 30);
+  let record = await env.DB.prepare('SELECT device_id, status FROM devices WHERE device_id = ?').bind(deviceId).first();
+  if (!record) {
+    await env.DB.prepare('INSERT INTO devices (device_id, status, platform, app_version, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(deviceId, 'pending', platform, version, now, now).run();
+    record = { device_id: deviceId, status: 'pending' };
+  } else {
+    await env.DB.prepare('UPDATE devices SET last_seen = ?, platform = ?, app_version = ? WHERE device_id = ?')
+      .bind(now, platform, version, deviceId).run();
+  }
+  const result = { status: record.status };
+  if (record.status === 'active') result.offlineUntil = graceUntil(Math.max(1, Math.min(90, Number(env.OFFLINE_GRACE_DAYS || 30))));
+  return json(result);
+}
+
+async function adminRequest(request, env, path) {
+  if (!authorized(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  if (request.method === 'GET' && path === '/v1/admin/devices') {
+    const { results } = await env.DB.prepare('SELECT device_id AS deviceId, status, platform, app_version AS appVersion, first_seen AS firstSeen, last_seen AS lastSeen, approved_at AS approvedAt, revoked_at AS revokedAt FROM devices ORDER BY last_seen DESC').all();
+    return json({ devices: results || [] });
+  }
+  const match = path.match(/^\/v1\/admin\/devices\/([A-Za-z0-9_-]+)\/(approve|revoke)$/);
+  if (match && request.method === 'POST') {
+    const deviceId = decodeURIComponent(match[1]);
+    if (!isValidDeviceId(deviceId)) return json({ error: 'Invalid device code.' }, 400);
+    const status = match[2] === 'approve' ? 'active' : 'revoked';
+    const now = new Date().toISOString();
+    const column = status === 'active' ? 'approved_at' : 'revoked_at';
+    const changed = await env.DB.prepare(`UPDATE devices SET status = ?, ${column} = ? WHERE device_id = ?`).bind(status, now, deviceId).run();
+    if (!changed.meta.changes) return json({ error: 'Device not found.' }, 404);
+    return json({ status });
+  }
+  const remove = path.match(/^\/v1\/admin\/devices\/([A-Za-z0-9_-]+)$/);
+  if (remove && request.method === 'DELETE') {
+    const deviceId = decodeURIComponent(remove[1]);
+    if (!isValidDeviceId(deviceId)) return json({ error: 'Invalid device code.' }, 400);
+    const changed = await env.DB.prepare('DELETE FROM devices WHERE device_id = ?').bind(deviceId).run();
+    if (!changed.meta.changes) return json({ error: 'Device not found.' }, 404);
+    return json({ removed: true });
+  }
+  return json({ error: 'Not found.' }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === 'OPTIONS') return new Response(null, { headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS', 'access-control-allow-headers': 'authorization, content-type' } });
+    const path = new URL(request.url).pathname;
+    if (request.method === 'POST' && path === '/v1/activation/request') return clientRequest(request, env);
+    if (path.startsWith('/v1/admin/')) return adminRequest(request, env, path);
+    return json({ error: 'Not found.' }, 404);
+  }
+};
