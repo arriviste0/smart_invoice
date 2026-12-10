@@ -28,3 +28,5 @@ licensing/cloudflare-worker/.wrangler/
 # Scratch tools, SDKs, and logs
 scratch/
 *.log
+__pycache__/
+*.pyc
