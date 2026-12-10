@@ -25,7 +25,7 @@ $config = [ordered]@{
   paddleUrl  = if ($envMap['PADDLE_OCR_URL']) { $envMap['PADDLE_OCR_URL'] } else { 'http://127.0.0.1:8765' }
   providers  = [ordered]@{
     groq       = [ordered]@{ apiKey = $envMap['GROQ_API_KEY']; model = if ($envMap['GROQ_MODEL']) { $envMap['GROQ_MODEL'] } else { 'qwen/qwen3.8-27b' }; endpoint = '' }
-    gemini     = [ordered]@{ apiKey = $envMap['GEMINI_API_KEY']; model = if ($envMap['GEMINI_MODEL']) { $envMap['GEMINI_MODEL'] } else { 'gemini-2.5-flash' }; endpoint = '' }
+    gemini     = [ordered]@{ apiKey = $envMap['GEMINI_API_KEY']; model = if ($envMap['GEMINI_MODEL']) { $envMap['GEMINI_MODEL'] } else { 'gemini-3.8-flash' }; endpoint = '' }
     openai     = [ordered]@{ apiKey = $envMap['OPENAI_API_KEY']; model = if ($envMap['OPENAI_MODEL']) { $envMap['OPENAI_MODEL'] } else { 'gpt-4o-mini' }; endpoint = '' }
     claude     = [ordered]@{ apiKey = $envMap['CLAUDE_API_KEY']; model = if ($envMap['CLAUDE_MODEL']) { $envMap['CLAUDE_MODEL'] } else { 'claude-sonnet-4-5' }; endpoint = '' }
     documentai = [ordered]@{ apiKey = $envMap['DOCUMENT_AI_TOKEN']; model = 'invoice-parser'; endpoint = $envMap['DOCUMENT_AI_ENDPOINT'] }

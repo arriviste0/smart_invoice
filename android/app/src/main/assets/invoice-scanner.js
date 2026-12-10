@@ -14,8 +14,8 @@
     },
     gemini: {
       label: 'Google Gemini',
-      defaultModel: 'gemini-2.5-flash',
-      models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+      defaultModel: 'gemini-3.8-flash',
+      models: ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-2.5-flash'],
       keyLabel: 'Google Gemini API Key',
       keyPlaceholder: 'AIza...',
       maxImages: 5
@@ -57,7 +57,7 @@
     autoSyncStockQty: true,
     providers: {
       groq: { apiKey: '', model: 'qwen/qwen3.8-27b', endpoint: '' },
-      gemini: { apiKey: '', model: 'gemini-2.5-flash', endpoint: '' },
+      gemini: { apiKey: '', model: 'gemini-3.8-flash', endpoint: '' },
       openai: { apiKey: '', model: 'gpt-4o-mini', endpoint: '' },
       claude: { apiKey: '', model: 'claude-sonnet-4-5', endpoint: '' },
       documentai: { apiKey: '', model: 'invoice-parser', endpoint: '' }
