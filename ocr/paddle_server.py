@@ -302,51 +302,78 @@ def parse_invoice_lines(lines, company_hint=None):
     elif my_name and buyer_name and my_name in buyer_name.lower() and (not seller_name or my_name not in seller_name.lower()):
         invoice_type = "purchase"
 
-    # Parse item rows (look for rows containing at least 2 numbers after a text description)
+    # Parse item rows (detect header if present, otherwise scan body rows cleanly)
     items = []
-    in_items = False
-    for ln in lines:
+    header_idx = -1
+    for i, ln in enumerate(lines):
         low = ln.lower()
-        if re.search(r"description|particulars|item\s*name|goods", low) and re.search(r"qty|rate|amount|hsn|price", low):
-            in_items = True
+        if re.search(r"description|particulars|item|product|goods|material|service", low) and re.search(r"qty|quantity|rate|price|amount|total|hsn", low):
+            header_idx = i
+            break
+
+    start_idx = header_idx + 1 if header_idx >= 0 else 0
+    stop_re = re.compile(r"^(?:sub\s*-?\s*total|taxable\s*(?:value|amount)|grand\s*total|net\s*(?:total|payable|amount)|total\s*(?:amount|payable|tax|gst)?\b|amount\s*(?:due|payable|in\s*words)|balance\s*due|rupees\s*in\s*words|cgst|sgst|igst|bank\s*details|terms|for\s+)", re.I)
+    skip_re = re.compile(r"(?:tax\s*invoice|invoice\s*(?:no|#|date)|bill\s*(?:no|date|to)|billed\s*to|sold\s*to|ship\s*to|gstin|pan\s*no|phone|mobile|email|place\s*of\s*supply|vehicle\s*no|description|particulars|hsn\s*/\s*sac|\b(?:date|dated|status)\s*:)", re.I)
+
+    for ln in lines[start_idx:]:
+        if stop_re.match(ln):
+            if header_idx >= 0:
+                break
             continue
-        if in_items and re.search(r"sub\s*total|taxable\s*(?:value|amount)|grand\s*total|total\s*amount|cgst|sgst|igst|rupees\s*in\s*words|bank\s*details", low):
-            in_items = False
-            continue
-        if not in_items:
+        if skip_re.search(ln):
             continue
 
-        # Skip pure column-header noise
-        if re.match(r"^(?:sr\.?|s\.?no\.?|hsn|qty|rate|amount|per|unit)[\s|]*$", low):
+        norm_ln = re.sub(r"[|]+", "  ", ln)
+        norm_ln = re.sub(r"[×x](?=\s*\d)", "  ", norm_ln, flags=re.I)
+        norm_ln = re.sub(r"@(?=\s*\d)", "  ", norm_ln)
+        parts = [t for t in norm_ln.split() if t]
+        if len(parts) < 2:
             continue
 
-        tokens = [t.strip() for t in re.split(r"\s{2,}", ln) if t.strip()]
-        nums = []
-        text_parts = []
-        hsn = ""
-        unit = infer_unit(ln)
-        for tok in tokens:
-            # Strip leading serial number like "1" or "1."
-            if not text_parts and re.match(r"^\d{1,2}\.?$", tok):
+        trailing_nums = []
+        cut_idx = len(parts)
+        for p in range(len(parts) - 1, -1, -1):
+            tok = parts[p]
+            clean_unit = re.sub(r"[.,]", "", tok).lower()
+            if clean_unit in ("pcs", "pc", "nos", "no", "sqfeet", "sqft", "sft", "sqmt", "sqm", "rft", "cft", "kg", "kgs", "gm", "ltr", "box", "unit", "units", "set", "bag", "pkt", "inr", "rs"):
+                cut_idx = p
                 continue
-            if not hsn and re.match(r"^\d{4,8}$", tok):
-                hsn = tok
+            if re.match(r"^\d+(?:\.\d+)?%$", tok):
+                cut_idx = p
                 continue
             num = parse_number(tok)
             if num is not None and re.search(r"\d", tok) and not re.search(r"[A-Za-z]{3,}", tok):
-                nums.append(num)
+                trailing_nums.insert(0, num)
+                cut_idx = p
             else:
-                text_parts.append(tok)
+                break
 
-        desc = " ".join(text_parts).strip(" -|:")
-        if desc and len(nums) >= 2:
-            if len(nums) >= 3:
-                qty, rate, amount = nums[-3], nums[-2], nums[-1]
+        if not trailing_nums:
+            continue
+
+        desc_tokens = parts[:cut_idx]
+        if desc_tokens and re.match(r"^\d{1,2}\.?$", desc_tokens[0]):
+            desc_tokens.pop(0)
+        hsn = ""
+        if desc_tokens and re.match(r"^\d{4,8}$", desc_tokens[-1]):
+            hsn = desc_tokens.pop()
+        desc = " ".join(desc_tokens).strip(" -|:")
+        if not desc or len(desc) < 2 or desc.isdigit():
+            continue
+
+        unit = infer_unit(ln)
+        if len(trailing_nums) >= 3:
+            qty, rate, amount = trailing_nums[-3] or 1.0, trailing_nums[-2], trailing_nums[-1]
+        elif len(trailing_nums) == 2:
+            a, b = trailing_nums[0], trailing_nums[1]
+            if b >= a > 0 and a <= 1000 and header_idx >= 0:
+                qty, amount, rate = a, b, round(b / a, 2)
             else:
-                qty, rate = 1.0, nums[-2]
-                amount = nums[-1]
-                if qty * rate != amount and amount > 0 and nums[-2] > 0:
-                    qty, rate = nums[-2], round(amount / nums[-2], 2)
+                qty, rate, amount = 1.0, a, b
+        else:
+            qty, rate, amount = 1.0, trailing_nums[0], trailing_nums[0]
+
+        if amount > 0 or rate > 0:
             items.append({
                 "desc": desc,
                 "hsn": hsn,

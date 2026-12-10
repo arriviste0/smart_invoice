@@ -307,6 +307,46 @@
     });
   }
 
+  function enhanceImageForOcr(dataUrl) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const minW = 1600;
+        const maxW = 2400;
+        let { width, height } = img;
+        if (width < minW) {
+          const s = Math.min(3, minW / Math.max(1, width));
+          width = Math.round(width * s);
+          height = Math.round(height * s);
+        } else if (width > maxW) {
+          const s = maxW / width;
+          width = Math.round(width * s);
+          height = Math.round(height * s);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        try {
+          const imgData = ctx.getImageData(0, 0, width, height);
+          const d = imgData.data;
+          for (let i = 0; i < d.length; i += 4) {
+            const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+            const boosted = Math.max(0, Math.min(255, (lum - 128) * 1.45 + 128));
+            d[i] = d[i + 1] = d[i + 2] = boosted;
+          }
+          ctx.putImageData(imgData, 0, 0);
+        } catch (_) {}
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
   function imageFileToDataUrl(file, maxEdge = 2000) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
@@ -402,18 +442,12 @@
   function normalizeUnitName(raw) {
     const u = String(raw || '').trim().toLowerCase();
     if (!u) return 'pcs';
-    if (/(sq\.?\s*f|sqft|sqfeet|sft)/.test(u)) return 'sqfeet';
-    if (/(sq\.?\s*m|sqmt|sqmr|sqm)/.test(u)) return 'sqmt';
-    if (/rft/.test(u)) return 'rft';
-    if (/cft/.test(u)) return 'cft';
-    if (/(pc|pcs|nos|unit|box|kg|ltr|bag|pkt|set)/.test(u)) {
-      if (window.CustomUnits && typeof window.CustomUnits.normalize === 'function') {
-        const known = window.CustomUnits.normalize(raw);
-        if (known) return known;
-      }
-      return 'pcs';
-    }
-    if (window.CustomUnits && typeof window.CustomUnits.normalize === 'function') {
+    if (/\b(?:sq\.?\s*f|sqft|sqfeet|sft)\b/.test(u)) return 'sqfeet';
+    if (/\b(?:sq\.?\s*m|sqmt|sqmr|sqm)\b/.test(u)) return 'sqmt';
+    if (/\brft\b/.test(u)) return 'rft';
+    if (/\bcft\b/.test(u)) return 'cft';
+    if (/\b(?:pc|pcs|nos|unit|box|kg|ltr|bag|pkt|set)\b/.test(u)) return 'pcs';
+    if (!/\s/.test(u) && window.CustomUnits && typeof window.CustomUnits.normalize === 'function') {
       return window.CustomUnits.normalize(raw) || 'pcs';
     }
     return 'pcs';
@@ -557,59 +591,222 @@
     return JSON.parse(text);
   }
 
-  // Fallback JS invoice parser used when running browser-side OCR without the Python PaddleOCR server
+  // Resilient invoice text parser for browser OCR & noisy invoice layouts
   function parseInvoiceFromText(text) {
-    const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+    const lines = String(text || '').split(/\r?\n/).map(l => l.replace(/[\t]+/g, '  ').trim()).filter(Boolean);
+    const fullText = lines.join('\n');
     const hint = getCompanyHint();
-    const gstins = Array.from(new Set((text.match(/\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/gi) || []).map(g => g.toUpperCase())));
+    const gstins = Array.from(new Set((fullText.match(/\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/gi) || []).map(g => g.toUpperCase())));
+
+    const cleanFieldVal = (v) => String(v || '')
+      .split(/\s+(?:invoice|inv|bill)\s*(?:no|#|date)|(?:\bdate\b|\bgstin\b|\bphone\b|\bpage\b)\s*:/i)[0]
+      .replace(/^[:#\-\s|]+|[:#\-\s|]+$/g, '')
+      .trim();
 
     let invoiceNo = '';
     for (const ln of lines) {
-      const m = ln.match(/(?:invoice|bill|inv)\s*(?:no\.?|number|#|:)\s*[:#-]?\s*([A-Z0-9][A-Z0-9/_-]{1,24})/i);
-      if (m && !/^(date|dt|to|gstin)$/i.test(m[1])) { invoiceNo = m[1]; break; }
-    }
-
-    let date = '';
-    const dm = text.match(/\b(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\b/);
-    if (dm) {
-      const p = dm[1].split(/[-/.]/);
-      if (p[0].length === 4) date = `${p[0]}-${p[1].padStart(2, '0')}-${p[2].padStart(2, '0')}`;
-      else {
-        const yr = p[2].length === 2 ? '20' + p[2] : p[2];
-        date = `${yr}-${p[1].padStart(2, '0')}-${p[0].padStart(2, '0')}`;
-      }
-    }
-
-    let buyerName = '';
-    for (let i = 0; i < lines.length; i++) {
-      const m = lines[i].match(/(?:billed?\s*to|buyer|party|customer|m\/s\.?)\s*[:\-]?\s*(.*)/i);
-      if (m) {
-        buyerName = (m[1] || lines[i + 1] || '').trim();
+      const m = ln.match(/(?:tax\s*invoice|invoice|inv|bill|receipt|voucher)\s*(?:no\.?|number|num|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\/_-]{1,28})/i) ||
+                ln.match(/(?:invoice|inv|bill)\s*#\s*([A-Z0-9][A-Z0-9\/_-]{1,28})/i);
+      if (m && !/^(date|dt|to|gstin|no|number|amount|total)$/i.test(m[1])) {
+        invoiceNo = m[1].trim();
         break;
       }
     }
 
-    const sellerName = lines.find(l => !/tax\s*invoice|gstin|date|invoice\s*no/i.test(l)) || '';
+    const parseDateToken = (raw) => {
+      if (!raw) return '';
+      const s = raw.trim();
+      let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+      if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+      m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
+      if (m) {
+        const d = parseInt(m[1], 10), mo = parseInt(m[2], 10), y = m[3].length === 2 ? 2000 + parseInt(m[3], 10) : parseInt(m[3], 10);
+        if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        if (d >= 1 && d <= 12 && mo >= 1 && mo <= 31) return `${y}-${String(d).padStart(2, '0')}-${String(mo).padStart(2, '0')}`;
+      }
+      m = s.match(/^(\d{1,2})[-/.\s]+([A-Za-z]+),?[-/.\s]+(\d{2,4})$/);
+      if (m) {
+        const mo = MONTHS[m[2].toLowerCase().slice(0, 4)] || MONTHS[m[2].toLowerCase().slice(0, 3)];
+        const y = m[3].length === 2 ? 2000 + parseInt(m[3], 10) : parseInt(m[3], 10);
+        if (mo) return `${y}-${String(mo).padStart(2, '0')}-${String(parseInt(m[1], 10)).padStart(2, '0')}`;
+      }
+      m = s.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{2,4})$/);
+      if (m) {
+        const mo = MONTHS[m[1].toLowerCase().slice(0, 4)] || MONTHS[m[1].toLowerCase().slice(0, 3)];
+        const y = m[3].length === 2 ? 2000 + parseInt(m[3], 10) : parseInt(m[3], 10);
+        if (mo) return `${y}-${String(mo).padStart(2, '0')}-${String(parseInt(m[2], 10)).padStart(2, '0')}`;
+      }
+      return '';
+    };
+
+    const DATE_PAT = /\b(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[-/.\s]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*,?[-/.\s]+\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{2,4})\b/i;
+    let date = '';
+    for (const ln of lines) {
+      if (/\b(date|dated)\b/i.test(ln)) {
+        const dm = ln.match(DATE_PAT);
+        if (dm) { date = parseDateToken(dm[1]); if (date) break; }
+      }
+    }
+    if (!date) {
+      const dm = fullText.match(DATE_PAT);
+      if (dm) date = parseDateToken(dm[1]);
+    }
+
+    const isMetaLine = (s) => /^(?:tax\s*invoice|invoice|original|duplicate|triplicate|gstin|pan|cin|tel|phone|mob|mobile|email|e-mail|www\.|http|page\s*\d|date|invoice\s*no|bill\s*no)/i.test(s);
+
+    let sellerName = '';
+    let sellerAddress = '';
+    for (let i = 0; i < Math.min(lines.length, 10); i++) {
+      const cand = cleanFieldVal(lines[i]);
+      if (!cand || cand.length < 3 || isMetaLine(cand) || /^\d+$/.test(cand)) continue;
+      sellerName = cand;
+      if (i + 1 < lines.length && !isMetaLine(lines[i + 1]) && !/(?:bill\s*to|billed\s*to|sold\s*to|buyer|customer|client|party|consignee|m\/s)/i.test(lines[i + 1])) {
+        sellerAddress = cleanFieldVal(lines[i + 1]);
+      }
+      break;
+    }
+
+    let buyerName = '';
+    let buyerAddress = '';
+    let buyerEndIdx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/(?:details\s*of\s*(?:receiver|buyer)|billed?\s*to|bill\s*to|sold\s*to|ship\s*to|buyer|party(?:\s*name)?|customer(?:\s*name)?|client(?:\s*name)?|consignee|m\/s\.?|^to\s*[,:])\s*[:\-]?\s*(.*)/i);
+      if (!m) continue;
+      let first = cleanFieldVal(m[1]);
+      if (/^(?:details|name|address|gstin|party|client|buyer|customer|receiver)$/i.test(first)) first = '';
+      let nextIdx = i + 1;
+      if (first) {
+        buyerName = first;
+        buyerEndIdx = i;
+      } else {
+        while (nextIdx < lines.length && nextIdx <= i + 3) {
+          const cand = cleanFieldVal(lines[nextIdx]);
+          nextIdx++;
+          if (cand && !isMetaLine(cand) && !/^(?:address|gstin|phone)/i.test(cand)) {
+            buyerName = cand;
+            buyerEndIdx = nextIdx - 1;
+            break;
+          }
+        }
+      }
+      const addrParts = [];
+      for (let k = nextIdx; k < Math.min(lines.length, nextIdx + 2); k++) {
+        const aLine = cleanFieldVal(lines[k]);
+        if (!aLine || isMetaLine(aLine) || /(?:description|particulars|item|qty|rate|amount|gstin|state|place\s*of\s*supply)/i.test(aLine)) break;
+        if (/\d+(?:\.\d+)?\s*(?:pcs|sqfeet|sqft|sqmt|rft|cft)?\s+\d+/.test(aLine)) break;
+        addrParts.push(aLine);
+        buyerEndIdx = k;
+      }
+      buyerAddress = addrParts.join(', ');
+      if (buyerName) break;
+    }
+
+    let vehicleNo = '';
+    const vm = fullText.match(/(?:vehicle|veh|lorry|truck)\s*(?:no\.?|number)?\s*[:#\-]?\s*([A-Z]{2}[-\s]?\d{1,2}[-\s]?[A-Z]{0,3}[-\s]?\d{3,4})/i);
+    if (vm) vehicleNo = vm[1].trim().toUpperCase();
+
+    let placeOfSupply = '';
+    const pm = fullText.match(/place\s*of\s*supply\s*[:\-]?\s*([^\n]+)/i);
+    if (pm) placeOfSupply = cleanFieldVal(pm[1]).slice(0, 80);
+
     const sellerGstin = gstins[0] || '';
     const buyerGstin = gstins[1] || '';
     let invoiceType = 'sale';
     if (hint.gstin && buyerGstin === hint.gstin.toUpperCase() && sellerGstin !== buyerGstin) invoiceType = 'purchase';
-    else if (hint.name && buyerName.toLowerCase().includes(hint.name.toLowerCase())) invoiceType = 'purchase';
+    else if (hint.name && buyerName && buyerName.toLowerCase().includes(hint.name.toLowerCase()) && (!sellerName || !sellerName.toLowerCase().includes(hint.name.toLowerCase()))) invoiceType = 'purchase';
+
+    // Parse line items: detect table header if present, otherwise parse body rows after party block
+    const headerIdx = lines.findIndex(l => /(?:description|particulars|item|product|goods|material|service)/i.test(l) && /(?:qty|quantity|rate|price|amount|total|hsn)/i.test(l));
+    const startIdx = headerIdx >= 0 ? headerIdx + 1 : Math.max(0, buyerEndIdx + 1);
+    const stopRe = /^(?:sub\s*-?\s*total|taxable\s*(?:value|amount)|grand\s*total|net\s*(?:total|payable|amount)|total\s*(?:amount|payable|tax|gst)?\b|amount\s*(?:due|payable|in\s*words)|balance\s*due|rupees\s*in\s*words|cgst|sgst|igst|bank\s*details|terms|for\s+)/i;
+    const skipLineRe = /(?:tax\s*invoice|invoice\s*(?:no|#|date)|bill\s*(?:no|date|to)|billed\s*to|sold\s*to|ship\s*to|gstin|pan\s*no|phone|mobile|email|place\s*of\s*supply|vehicle\s*no|description|particulars|hsn\s*\/\s*sac|\b(?:date|dated|status)\s*:)/i;
+
+    const parseNum = (tok) => {
+      const cleaned = String(tok || '').replace(/[₹$€£,\s]|Rs\.?/gi, '');
+      if (!/^-?\d+(?:\.\d+)?$/.test(cleaned)) return null;
+      return parseFloat(cleaned);
+    };
 
     const items = [];
-    for (const ln of lines) {
-      const m = ln.match(/^(\d{1,2}\.?\s+)?(.+?)\s+(\d+(?:\.\d+)?)\s+(?:pcs|sqfeet|sqft|sqmt|rft|cft|nos|kg|unit)?\s*[x×@]?\s*₹?([\d,]+(?:\.\d+)?)\s+₹?([\d,]+(?:\.\d+)?)$/i);
-      if (m) {
-        const qty = parseFloat(m[3]) || 1;
-        const rate = parseFloat(m[4].replace(/,/g, '')) || 0;
-        const amount = parseFloat(m[5].replace(/,/g, '')) || (qty * rate);
-        items.push({ desc: m[2].trim(), qty, rate, per: normalizeUnitName(ln), amount });
+    for (let i = startIdx; i < lines.length; i++) {
+      const ln = lines[i];
+      if (stopRe.test(ln)) {
+        if (headerIdx >= 0) break;
+        continue;
+      }
+      if (skipLineRe.test(ln)) continue;
+
+      // Normalize pipes/multiple spaces and extract trailing numeric columns
+      const normalized = ln.replace(/[|]+/g, '  ').replace(/[×x](?=\s*\d)/gi, '  ').replace(/@(?=\s*\d)/g, '  ');
+      const parts = normalized.split(/\s+/).filter(Boolean);
+      if (parts.length < 2) continue;
+
+      // Collect numbers from the right end of the line (allowing unit words like pcs/sqft between numbers)
+      const trailingNums = [];
+      let cutIdx = parts.length;
+      for (let p = parts.length - 1; p >= 0; p--) {
+        const tok = parts[p];
+        const cleanUnit = tok.replace(/[.,]/g, '').toLowerCase();
+        if (/^(?:pcs|pc|nos|no|sqfeet|sqft|sft|sqmt|sqm|rft|cft|kg|kgs|gm|ltr|box|unit|units|set|bag|pkt|inr|rs)$/.test(cleanUnit)) {
+          cutIdx = p;
+          continue;
+        }
+        // Ignore tax percentages like 18% or 9% in trailing extraction
+        if (/^\d+(?:\.\d+)?%$/.test(tok)) {
+          cutIdx = p;
+          continue;
+        }
+        const n = parseNum(tok);
+        if (n !== null) {
+          trailingNums.unshift(n);
+          cutIdx = p;
+        } else {
+          break;
+        }
+      }
+
+      if (!trailingNums.length) continue;
+
+      // Strip leading serial number & optional 4-8 digit HSN right before numbers
+      let descTokens = parts.slice(0, cutIdx);
+      if (descTokens.length && /^\d{1,2}\.?$/.test(descTokens[0])) descTokens.shift();
+      let hsn = '';
+      if (descTokens.length && /^\d{4,8}$/.test(descTokens[descTokens.length - 1])) {
+        hsn = descTokens.pop();
+      }
+      const desc = descTokens.join(' ').replace(/^[:\-.\s]+|[:\-.\s]+$/g, '');
+      if (!desc || desc.length < 2 || /^\d+$/.test(desc)) continue;
+
+      let qty = 1, rate = 0, amount = 0;
+      if (trailingNums.length >= 3) {
+        qty = trailingNums[trailingNums.length - 3] || 1;
+        rate = trailingNums[trailingNums.length - 2] || 0;
+        amount = trailingNums[trailingNums.length - 1] || Math.round(qty * rate * 100) / 100;
+      } else if (trailingNums.length === 2) {
+        const [a, b] = trailingNums;
+        if (b >= a && a > 0 && a <= 1000 && Math.round((b / a) * 100) / 100 > 0 && headerIdx >= 0) {
+          qty = a;
+          amount = b;
+          rate = Math.round((b / a) * 100) / 100;
+        } else {
+          qty = 1;
+          rate = a;
+          amount = b;
+        }
+      } else {
+        amount = trailingNums[0];
+        rate = amount;
+      }
+
+      if (amount > 0 || rate > 0) {
+        items.push({ desc, hsn, qty, rate, per: normalizeUnitName(ln), amount });
       }
     }
 
-    const numNear = (re) => {
+    const numNear = (re, excludeRe) => {
       for (let i = lines.length - 1; i >= 0; i--) {
-        if (re.test(lines[i])) {
+        if (re.test(lines[i]) && (!excludeRe || !excludeRe.test(lines[i]))) {
           const ms = lines[i].match(/[\d,]+(?:\.\d{1,2})?/g);
           if (ms && ms.length) return parseFloat(ms[ms.length - 1].replace(/,/g, '')) || 0;
         }
@@ -617,28 +814,51 @@
       return 0;
     };
 
-    const subTotal = numNear(/sub\s*total|taxable/i) || items.reduce((s, i) => s + i.amount, 0);
+    const subTotal = numNear(/sub\s*-?\s*total|taxable\s*(?:value|amount)/i) || Math.round(items.reduce((s, i) => s + i.amount, 0) * 100) / 100;
     const cgstAmount = numNear(/\bcgst\b/i);
     const sgstAmount = numNear(/\bsgst\b/i);
     const igstAmount = numNear(/\bigst\b/i);
-    const grandTotal = numNear(/grand\s*total|net\s*payable|total\s*amount/i) || (subTotal + cgstAmount + sgstAmount + igstAmount);
+    const genericTax = (!cgstAmount && !sgstAmount && !igstAmount) ? numNear(/\b(?:gst|tax)\b(?!.*invoice)/i, /no\s*tax|gstin/i) : 0;
+    const grandTotal = numNear(/(?:grand\s*total|invoice\s*total|net\s*payable|amount\s*(?:due|payable)|balance\s*due|total\s*amount)/i) ||
+      numNear(/\btotal\b/i, /sub\s*-?\s*total|total\s*(?:qty|quantity|items|pieces)/i) ||
+      Math.round((subTotal + cgstAmount + sgstAmount + igstAmount + genericTax) * 100) / 100;
+
+    let taxType = 'none';
+    if (igstAmount > 0) taxType = 'igst18';
+    else if ((cgstAmount + sgstAmount + genericTax) > 0 && subTotal > 0) {
+      const pct = Math.round(((cgstAmount + sgstAmount + genericTax) / subTotal) * 100);
+      if (pct >= 24) taxType = 'gst28';
+      else if (pct >= 15) taxType = 'gst18';
+      else if (pct >= 9) taxType = 'gst12';
+      else if (pct >= 3) taxType = 'gst5';
+    } else if ((cgstAmount + sgstAmount + genericTax) > 0) {
+      taxType = 'gst18';
+    }
+
+    const paidFlag = /\b(?:paid\s*in\s*full|status\s*[:\-]?\s*paid|received\s*cash|upi\s*paid)\b/i.test(fullText);
 
     return {
       invoiceType,
       sellerName,
       sellerGstin,
+      sellerAddress,
       partyName: invoiceType === 'purchase' ? sellerName : buyerName,
       partyGstin: invoiceType === 'purchase' ? sellerGstin : buyerGstin,
+      partyAddress: invoiceType === 'purchase' ? sellerAddress : buyerAddress,
       invoiceNo,
       date,
-      taxType: igstAmount > 0 ? 'igst18' : ((cgstAmount + sgstAmount) > 0 ? 'gst18' : 'none'),
+      placeOfSupply,
+      vehicleNo,
+      taxType,
       subTotal,
-      cgstAmount,
-      sgstAmount,
+      cgstAmount: cgstAmount || (genericTax ? Math.round((genericTax / 2) * 100) / 100 : 0),
+      sgstAmount: sgstAmount || (genericTax ? Math.round((genericTax / 2) * 100) / 100 : 0),
       igstAmount,
       grandTotal,
+      paymentStatus: paidFlag ? 'Paid' : 'Unpaid',
+      paidAmount: paidFlag ? grandTotal : 0,
       items,
-      rawText: text
+      rawText: fullText
     };
   }
 
@@ -724,7 +944,8 @@
             for (const q of queuedFiles) {
               const urls = await fileToPageDataUrls(q);
               for (const u of urls) {
-                const res = await Tesseract.recognize(u, 'eng');
+                const prep = await enhanceImageForOcr(u);
+                const res = await Tesseract.recognize(prep, 'eng', { preserve_interword_spaces: '1' });
                 fullText += '\n' + (res && res.data ? res.data.text : '');
               }
             }
@@ -736,7 +957,8 @@
               const urls = await fileToPageDataUrls(q);
               let text = '';
               for (const u of urls) {
-                const res = await Tesseract.recognize(u, 'eng');
+                const prep = await enhanceImageForOcr(u);
+                const res = await Tesseract.recognize(prep, 'eng', { preserve_interword_spaces: '1' });
                 text += '\n' + (res && res.data ? res.data.text : '');
               }
               scannedInvoices.push(normalizeParsedInvoice(parseInvoiceFromText(text), [q.name]));
@@ -800,13 +1022,16 @@
       return;
     }
 
-    const batchBar = scannedInvoices.length > 1 ? `
+    const batchBar = scannedInvoices.length ? `
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;background:#0f172a;color:#fff;padding:12px 16px;border-radius:10px;margin-bottom:14px;">
         <div>
-          <div style="font-weight:800;font-size:0.95rem;">${scannedInvoices.length} Scanned Invoices Ready (${esc(lastEngineUsed)})</div>
-          <div style="font-size:0.76rem;opacity:0.85;">Review details below, then save individually or apply the whole batch at once.</div>
+          <div style="font-weight:800;font-size:0.95rem;">${scannedInvoices.length} Scanned Invoice${scannedInvoices.length > 1 ? 's' : ''} Ready (${esc(lastEngineUsed)})</div>
+          <div style="font-size:0.76rem;opacity:0.85;">Review extracted details below, then Approve &amp; Save or Cancel.</div>
         </div>
-        <button type="button" class="btn btn-accent" style="font-weight:700;" onclick="InvoiceScanner.saveAllScanned()">Save All Checked (${scannedInvoices.filter(x => x.selected).length})</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-danger btn-sm" onclick="InvoiceScanner.cancelAllScanned()">Cancel All</button>
+          <button type="button" class="btn btn-accent" style="font-weight:700;" onclick="InvoiceScanner.saveAllScanned()">Approve &amp; Save All (${scannedInvoices.filter(x => x.selected).length})</button>
+        </div>
       </div>
     ` : '';
 
@@ -927,10 +1152,12 @@
               </label>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-danger btn-sm" onclick="InvoiceScanner.cancelOne(${idx})">Cancel Upload</button>
               ${!isPur ? `<button type="button" class="btn btn-secondary btn-sm" onclick="InvoiceScanner.loadIntoManualForm(${idx})">Open in Manual Form</button>` : ''}
-              <button type="button" class="btn btn-primary btn-sm" onclick="InvoiceScanner.saveOne(${idx})">Save ${isPur ? 'Purchase' : 'Invoice'} + Sync Stock &amp; Ledger</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="InvoiceScanner.saveOne(${idx})">Approve &amp; Save ${isPur ? 'Purchase' : 'Invoice'}</button>
             </div>
           </div>
+          ${inv.rawText ? `<details style="margin-top:10px;font-size:0.76rem;color:#475569;"><summary style="cursor:pointer;font-weight:700;">View Extracted OCR Text</summary><pre style="white-space:pre-wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px;margin-top:6px;max-height:160px;overflow:auto;">${esc(inv.rawText)}</pre></details>` : ''}
         </div>
       `;
     }).join('');
@@ -1219,6 +1446,21 @@
     if (typeof initDefaultForm === 'function') initDefaultForm();
   }
 
+  function cancelOne(idx) {
+    if (idx < 0 || idx >= scannedInvoices.length) return;
+    scannedInvoices.splice(idx, 1);
+    renderReviewList();
+    if (!scannedInvoices.length) setStatus('Upload cancelled. No changes were saved.', false, false);
+    if (typeof showToast === 'function') showToast('Scanned upload cancelled');
+  }
+
+  function cancelAllScanned() {
+    scannedInvoices = [];
+    renderReviewList();
+    setStatus('All scanned uploads cancelled. No changes were saved.', false, false);
+    if (typeof showToast === 'function') showToast('Cancelled all scanned uploads');
+  }
+
   function saveOne(idx) {
     const inv = scannedInvoices[idx];
     if (!inv) return;
@@ -1287,7 +1529,9 @@
     removeItem,
     loadIntoManualForm,
     saveOne,
+    cancelOne,
     saveAllScanned,
+    cancelAllScanned,
     saveOcrSettingsFromForm,
     syncSettingsInputs,
     checkPaddleHealth,
