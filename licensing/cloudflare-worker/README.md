@@ -31,7 +31,7 @@ The last command prints a URL similar to `https://vyapar-sathi-activation.<accou
 
 ## Finish the app setup
 
-1. Run `..\..\Enable-Device-Activation.ps1 -WorkerUrl https://your-worker.workers.dev`.
+1. Run `..\..\scripts\Enable-Device-Activation.ps1 -WorkerUrl https://your-worker.workers.dev`.
 2. Build a new Android APK from `android\`.
 4. Open `../access-manager/portable/VyaparAccessManager.exe`, paste the Worker URL and your `ADMIN_TOKEN`, then approve pending devices.
 

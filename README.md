@@ -4,14 +4,25 @@ A 100% offline, privacy-first Enterprise Tax Invoice Billing, Customer Khata & C
 
 ---
 
+## 📁 Project Structure
+
+* **[release/](release/)** — Ready-to-distribute folder containing `Vyapar-Sathi-v2.0.0.exe`, `Vyapar-Sathi-v2.0.2.apk`, `index.html`, and all runtime web/asset files.
+* **[web/](web/)** — Web app source (`index.html`, `*.js`, `manifest.json`, `service-worker.js`, and `assets/`).
+* **[android/](android/)** — Android WebView wrapper project.
+* **[desktop/](desktop/)** — Windows `.exe` launcher C# source.
+* **[licensing/](licensing/)** — Cloudflare Worker and portable Access Manager for device activation.
+* **[scripts/](scripts/)** — Local dev server (`Start-App.bat`, `server.js`) and activation helper (`Enable-Device-Activation.ps1`).
+
+---
+
 ## 💻 For Your Laptop / PC (.EXE Application)
 
 You do **not** need an APK on your laptop. Windows cannot run `.apk` files directly.
 
-Instead, I have compiled a native Windows executable for you:
-👉 **[AnnapurnaBill.exe](file:///c:/Users/10meh/Downloads/annapurna_bill/AnnapurnaBill.exe)**
+Instead, a native Windows launcher is included inside **[release/](release/)**:
+👉 **[release/Vyapar-Sathi-v2.0.0.exe](release/Vyapar-Sathi-v2.0.0.exe)**
 
-* Just double-click **`AnnapurnaBill.exe`**.
+* Keep all files inside **`release/`** together (`index.html`, `*.js`, `manifest.json`, `service-worker.js`, and `assets/`) and double-click **`Vyapar-Sathi-v2.0.0.exe`**.
 * It launches directly in **Dedicated Desktop App Mode** (no browser tabs, no URL bar, full screen).
 * You can create a desktop shortcut or pin it to your Windows Taskbar.
 
@@ -19,17 +30,17 @@ Instead, I have compiled a native Windows executable for you:
 
 ## 📱 For Your Mobile (Android APK / Native App)
 
-Yes! You have two ways to get it on your Android phone:
+You can install the prebuilt **[release/Vyapar-Sathi-v2.0.2.apk](release/Vyapar-Sathi-v2.0.2.apk)** or build from source:
 
 ### Method 1: Instant Native Install via Phone Browser (No APK signing issues)
-1. Double-click `Start-App.bat` on your PC.
-2. Open Chrome on your phone and type: `http://192.168.0.127:8080` (or tap "Add to Home screen" on `index.html`).
+1. Double-click `scripts/Start-App.bat` on your PC.
+2. Open Chrome on your phone and enter the Mobile URL printed in the terminal (or tap "Add to Home screen" on `web/index.html`).
 3. Tap **"Install App"** when the popup appears at the bottom.
 4. Android installs it as a standalone app in your phone's App Drawer with its own icon.
 
-### Method 2: Generate Standalone `.apk` File
-1. Open the included **[android/](file:///c:/Users/10meh/Downloads/annapurna_bill/android)** project folder in **Android Studio** and click **Build > Build APK**.
-2. **OR (No Android Studio required):** Go to [pwabuilder.com](https://www.pwabuilder.com/) or [appsgeyser.com](https://www.appsgeyser.com/), upload the `index.html` file, and download the ready-to-install `AnnapurnaBill.apk` file.
+### Method 2: Build Standalone `.apk` File
+1. Open the included **[android/](android/)** project folder in **Android Studio** and click **Build > Build APK**.
+2. **OR** build via Gradle from `android/` and sign the release APK.
 
 ---
 

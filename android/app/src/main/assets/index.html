@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>Vyapar Sathi v2.0.0 — Invoicing &amp; Ledger</title>
+  <title>Vyapar Sathi v2.0.2 — Invoicing &amp; Ledger</title>
   <meta name="description" content="Simple, offline invoicing, stock and customer ledger">
   <link rel="manifest" href="manifest.json">
-  <link rel="icon" type="image/png" href="app-launcher-192.png">
+  <link rel="icon" type="image/png" href="assets/app-launcher-192.png">
   <meta name="theme-color" content="#f4f5f0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Vyapar Sathi v2.0.0">
+  <meta name="apple-mobile-web-app-title" content="Vyapar Sathi v2.0.2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -2169,8 +2169,6 @@
       .bill-summary-bar,
       .toast,
       #payment-modal,
-      #install-modal,
-      #shred-modal,
       .modal-overlay:not(.active) {
         display: none !important;
       }
@@ -2447,6 +2445,23 @@
       #view-bills .dashboard-header-actions .btn { width: auto; flex: 1 1 auto; }
       #view-bills .dashboard-header-actions .btn-primary { flex: 1 1 100%; }
     }
+    /* Phone actions stay compact so labels such as "New Invoice" never wrap. */
+    @media (max-width: 480px) {
+      .dashboard-header-actions .btn,
+      #view-bills .dashboard-header-actions .btn {
+        min-width: 0;
+        min-height: 36px;
+        padding: 6px 7px !important;
+        font-size: .68rem !important;
+        line-height: 1.1;
+        white-space: nowrap;
+        gap: 4px;
+      }
+      .dashboard-header-actions .btn-primary,
+      #view-bills .dashboard-header-actions .btn-primary { font-size: .74rem !important; }
+      .dashboard-header-actions .btn svg,
+      #view-bills .dashboard-header-actions .btn svg { width: 12px; height: 12px; flex: 0 0 12px; }
+    }
     :focus-visible { outline: 3px solid #3a8556; outline-offset: 2px; }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
@@ -2481,7 +2496,7 @@
   <div id="app-opening-splash" class="app-opening-splash no-print" onclick="dismissOpeningSplash()">
     <div class="splash-content">
       <div class="splash-logo-box">
-        <img src="app-launcher-192.png" alt="" width="76" height="76">
+        <img src="assets/app-launcher-192.png" alt="" width="76" height="76">
       </div>
       <h1 class="splash-title" id="splash-company-name">Vyapar Sathi</h1>
       <div class="splash-badge-pill">Billing &amp; business workspace</div>
@@ -3509,6 +3524,7 @@
         <!-- 1. Client Parties List Content -->
         <div id="tab-content-ledger-parties">
           <button type="button" class="btn btn-secondary btn-sm" style="margin-bottom:10px" onclick="ExportData.exportCsv('clients')" title="Export the complete client ledger">Export Excel (.csv)</button>
+          <button type="button" class="btn btn-primary btn-sm" style="margin:0 0 10px 6px" onclick="openOpeningBalanceModal('client')" title="Enter a balance carried forward for a client">+ Opening Balance</button>
           <input type="text" id="ledger-search-input" class="form-control" placeholder="Search clients..." aria-label="Search clients by name, organization, or balance" style="margin-bottom: 12px;" oninput="renderLedgerList()">
           <div id="ledger-party-list">
             <!-- Parties list rendered here -->
@@ -3517,7 +3533,8 @@
 
         <!-- 2. Purchase Ledger (Suppliers Khata) Content -->
         <div id="tab-content-ledger-purchase" style="display: none;">
-          <button type="button" class="btn btn-secondary btn-sm" style="margin-bottom:10px" onclick="ExportData.exportCsv('suppliers')" title="Export the complete supplier ledger">Export Excel (.csv)</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="margin-bottom:10px" onclick="ExportData.exportCsv('suppliers')" title="Export Excel (.csv)</button>
+          <button type="button" class="btn btn-primary btn-sm" style="margin:0 0 10px 6px" onclick="openOpeningBalanceModal('supplier')" title="Enter a balance carried forward for a supplier">+ Opening Balance</button>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
             <button type="button" class="btn btn-primary btn-sm" onclick="openPurchaseModal()">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -3601,15 +3618,15 @@
             <div class="card-title">
               <span>Backup &amp; Export</span>
             </div>
-            <p style="font-size:.78rem;color:var(--text-muted);margin-bottom:12px">JSON backups include all companies. Excel exports include the selected company.</p>
+            <p style="font-size:.78rem;color:var(--text-muted);margin-bottom:12px">JSON backups include all companies. The Excel workbook includes every selected-company section on separate sheets.</p>
             <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;">
               <button type="button" class="btn btn-primary" onclick="exportToPenDrive('json')">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
                 Back up all companies (JSON)
               </button>
-              <button type="button" class="btn btn-accent" onclick="exportToPenDrive('csv')">
+              <button type="button" class="btn btn-accent" onclick="ExportData.exportWorkbook()">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-                Export invoices to Excel (.csv)
+                Export complete Excel workbook (.xlsx)
               </button>
             </div>
 
@@ -3704,6 +3721,25 @@
     </div>
   </div>
 
+
+  <!-- OPENING BALANCE MODAL -->
+  <div id="opening-balance-modal" class="modal-overlay no-print">
+    <div class="modal-box" style="max-width: 450px;">
+      <div class="modal-header">
+        <span class="modal-title">Add Opening Balance</span>
+        <button type="button" class="modal-close-btn" onclick="closeOpeningBalanceModal()">&times;</button>
+      </div>
+      <form id="opening-balance-form" onsubmit="event.preventDefault(); saveOpeningBalance();">
+        <div class="form-group" style="margin-bottom: 10px;"><label>Ledger</label><select id="opening_ledger" class="form-control" onchange="updateOpeningBalanceForm()"><option value="client">Client Ledger</option><option value="supplier">Supplier Ledger</option></select></div>
+        <div class="form-group" style="margin-bottom: 10px;"><label id="opening_party_label">Client / Party Name</label><input type="text" id="opening_party_name" class="form-control" placeholder="Customer Name" list="party-datalist" required></div>
+        <div class="form-group" style="margin-bottom: 10px;"><label>Balance Type</label><select id="opening_side" class="form-control"></select></div>
+        <div class="form-group" style="margin-bottom: 10px;"><label>Opening Balance Date</label><input type="date" id="opening_date" class="form-control" required></div>
+        <div class="form-group" style="margin-bottom: 10px;"><label>Amount (₹)</label><input type="number" step="0.01" min="0.01" id="opening_amount" class="form-control" placeholder="0.00" required></div>
+        <div class="form-group" style="margin-bottom: 14px;"><label>Notes (optional)</label><input type="text" id="opening_notes" class="form-control" placeholder="e.g. Balance carried forward"></div>
+        <button type="submit" class="btn btn-primary btn-block">Save Opening Balance</button>
+      </form>
+    </div>
+  </div>
 
   <!-- ADD PAYMENT MODAL -->
   <div id="payment-modal" class="modal-overlay no-print">
@@ -3944,6 +3980,7 @@
     const STORAGE_KEY_PURCHASES = CompanyStore.key('atc_purchases_data');
     const STORAGE_KEY_SUPPLIERS = CompanyStore.key('atc_suppliers_data');
     const STORAGE_KEY_SUPPLIER_PAYMENTS = CompanyStore.key('atc_supplier_payments_data');
+    const STORAGE_KEY_OPENING_BALANCES = CompanyStore.key('atc_opening_balances_data');
 
     // Default Company Profile matching Excel & Invoice Records
     const DEFAULT_PROFILE = {
@@ -3971,6 +4008,7 @@
     let purchases = [];
     let suppliers = [];
     let supplierPayments = [];
+    let openingBalances = [];
     let editingBillId = null;
     let editingInventoryId = null;
     let editingPurchaseId = null;
@@ -3982,48 +4020,6 @@
 
     // Units preset (Clean 4 options without brackets)
     const PRESET_UNITS = ["sqmt", "sqfeet", "pcs", "rft", "cft"];
-
-    let deferredPrompt = null;
-
-    // Listen for PWA install prompt
-    window.addEventListener('beforeinstallprompt', (e) => {
-      e.preventDefault();
-      deferredPrompt = e;
-      const btn = document.getElementById('install-app-btn');
-      if (btn) {
-        btn.style.boxShadow = '0 0 0 3px rgba(251, 191, 36, 0.4)';
-      }
-    });
-
-    window.addEventListener('appinstalled', () => {
-      deferredPrompt = null;
-      showToast('Vyapar Sathi installed successfully!');
-    });
-
-    function handleInstallClick() {
-      if (deferredPrompt) {
-        deferredPrompt.prompt();
-        deferredPrompt.userChoice.then((choiceResult) => {
-          if (choiceResult.outcome === 'accepted') {
-            showToast('Installing Vyapar Sathi...');
-          }
-          deferredPrompt = null;
-        });
-      } else {
-        openInstallModal();
-      }
-    }
-
-    function openInstallModal() {
-      const m = document.getElementById('install-modal');
-      if (m) m.classList.add('active');
-      else showToast('To install: click browser menu (⋮) and choose "Install app"');
-    }
-
-    function closeInstallModal() {
-      const m = document.getElementById('install-modal');
-      if (m) m.classList.remove('active');
-    }
 
     // Opening Splash Animation Controller
     function dismissOpeningSplash() {
@@ -4384,30 +4380,6 @@
       }
     }
 
-    // Global Search Controller for Desktop Top Bar
-    function handleGlobalSearch(val) {
-      const activeSection = document.querySelector('.view-section.active');
-      const vId = activeSection ? activeSection.id : '';
-      if (vId === 'view-bills') {
-        const inp = document.getElementById('bill-search-input');
-        if (inp) { inp.value = val; renderBillsList(); }
-      } else if (vId === 'view-inventory') {
-        const inp1 = document.getElementById('purchase-search-input');
-        if (inp1) { inp1.value = val; renderPurchaseBillsList(); }
-        const inp2 = document.getElementById('inventory-search-input');
-        if (inp2) { inp2.value = val; renderInventoryList(); }
-      } else if (vId === 'view-ledger') {
-        const inp1 = document.getElementById('ledger-search-input');
-        if (inp1) { inp1.value = val; renderLedgerList(); }
-        const inp2 = document.getElementById('supplier-ledger-search-input');
-        if (inp2) { inp2.value = val; renderSupplierLedgerList(); }
-      } else {
-        switchView('bills');
-        const inp = document.getElementById('bill-search-input');
-        if (inp) { inp.value = val; renderBillsList(); }
-      }
-    }
-
     // Initialize Application
     function initializeApp() {
       try {
@@ -4525,6 +4497,10 @@
         if (savedPayments) payments = JSON.parse(savedPayments);
         else payments = [];
 
+        const savedOpeningBalances = localStorage.getItem(STORAGE_KEY_OPENING_BALANCES);
+        if (savedOpeningBalances) openingBalances = JSON.parse(savedOpeningBalances);
+        else openingBalances = [];
+
         const savedInv = localStorage.getItem(STORAGE_KEY_INVENTORY);
         if (savedInv) {
           inventory = JSON.parse(savedInv);
@@ -4572,6 +4548,13 @@
     function savePaymentsToStorage() {
       localStorage.setItem(STORAGE_KEY_PAYMENTS, JSON.stringify(payments));
       updateStats();
+    }
+
+    function saveOpeningBalancesToStorage() {
+      localStorage.setItem(STORAGE_KEY_OPENING_BALANCES, JSON.stringify(openingBalances));
+      updatePartyDatalist();
+      updateSupplierDatalist();
+      updateLedgerKPIs();
     }
 
     function saveInventoryToStorage() {
@@ -5847,6 +5830,15 @@
         if (p.date && p.date > partyMap[name].lastDate) partyMap[name].lastDate = p.date;
       });
 
+      openingBalances.filter(o => o && o.ledger === 'client').forEach(o => {
+        const name = (o.partyName || '').trim();
+        if (!name) return;
+        if (!partyMap[name]) partyMap[name] = { name, totalBilled: 0, totalPaid: 0, lastDate: o.date || '' };
+        if (o.side === 'advance') partyMap[name].totalPaid += (parseFloat(o.amount) || 0);
+        else partyMap[name].totalBilled += (parseFloat(o.amount) || 0);
+        if (o.date && o.date > partyMap[name].lastDate) partyMap[name].lastDate = o.date;
+      });
+
       return Object.values(partyMap);
     }
 
@@ -5961,6 +5953,12 @@
         }
       });
 
+      openingBalances.filter(o => o && o.ledger === 'client' && (o.partyName || '').trim() === partyName).forEach(o => {
+        const amount = parseFloat(o.amount) || 0;
+        const isAdvance = o.side === 'advance';
+        entries.push({ date: o.date || '', sortTime: o.createdAt ? new Date(o.createdAt).getTime() : 0, type: 'OPENING_BALANCE', openingBalanceId: o.id, ref: `Opening Balance (${isAdvance ? 'Advance from Client' : 'Outstanding Due'})${o.notes ? ' - ' + o.notes : ''}`, debit: isAdvance ? 0 : amount, credit: isAdvance ? amount : 0 });
+      });
+
       // Sort by date ascending, then sortTime
       entries.sort((a, b) => {
         if (a.date !== b.date) return (a.date || '') > (b.date || '') ? 1 : -1;
@@ -5982,6 +5980,8 @@
           } else if (e.billId) {
             actionBtn = `<button type="button" class="btn btn-outline-danger btn-xs no-print" onclick="deleteBillPayment('${e.billId}', '${escapeHtml(partyName)}')">🗑️ Clear</button>`;
           }
+        } else if (e.type === 'OPENING_BALANCE') {
+          actionBtn = `<button type="button" class="btn btn-outline-danger btn-xs no-print" onclick="deleteOpeningBalance('${e.openingBalanceId}', '${escapeHtml(partyName)}', 'client')">Delete</button>`;
         }
         return `
           <tr>
@@ -6316,6 +6316,15 @@
         if (sp.date && sp.date > supMap[name].lastDate) supMap[name].lastDate = sp.date;
       });
 
+      openingBalances.filter(o => o && o.ledger === 'supplier').forEach(o => {
+        const name = (o.partyName || '').trim();
+        if (!name) return;
+        if (!supMap[name]) supMap[name] = { name, gstin: '', address: '', phone: '', bankName: '', totalPurchased: 0, totalPaid: 0, billsCount: 0, lastDate: o.date || '' };
+        if (o.side === 'advance') supMap[name].totalPaid += (parseFloat(o.amount) || 0);
+        else supMap[name].totalPurchased += (parseFloat(o.amount) || 0);
+        if (o.date && o.date > supMap[name].lastDate) supMap[name].lastDate = o.date;
+      });
+
       return Object.values(supMap);
     }
 
@@ -6437,6 +6446,12 @@
         });
       });
 
+      openingBalances.filter(o => o && o.ledger === 'supplier' && (o.partyName || '').trim().toLowerCase() === supplierName.toLowerCase()).forEach(o => {
+        const amount = parseFloat(o.amount) || 0;
+        const isAdvance = o.side === 'advance';
+        entries.push({ date: o.date || '', sortTime: o.createdAt ? new Date(o.createdAt).getTime() : 0, type: 'OPENING_BALANCE', openingBalanceId: o.id, ref: `Opening Balance (${isAdvance ? 'Advance Paid' : 'Payable to Supplier'})${o.notes ? ' - ' + o.notes : ''}`, purchased: isAdvance ? 0 : amount, paid: isAdvance ? amount : 0 });
+      });
+
       // Sort by date ascending
       entries.sort((a, b) => {
         if (a.date !== b.date) return (a.date || '') > (b.date || '') ? 1 : -1;
@@ -6457,6 +6472,8 @@
           actionBtn = `<button type="button" class="btn btn-outline-danger btn-xs no-print" onclick="deleteSupplierPayment('${e.paymentId}', '${escapeHtml(supplierName)}')">🗑️ Delete</button>`;
         } else if (e.type === 'BILL_PAYMENT') {
           actionBtn = `<button type="button" class="btn btn-outline-danger btn-xs no-print" onclick="deletePurchaseBillPayment('${e.purchaseId}', '${escapeHtml(supplierName)}')">🗑️ Clear</button>`;
+        } else if (e.type === 'OPENING_BALANCE') {
+          actionBtn = `<button type="button" class="btn btn-outline-danger btn-xs no-print" onclick="deleteOpeningBalance('${e.openingBalanceId}', '${escapeHtml(supplierName)}', 'supplier')">Delete</button>`;
         }
 
         return `
@@ -6644,6 +6661,7 @@
       const names = new Set();
       suppliers.forEach(s => { if (s.name) names.add(s.name.trim()); });
       purchases.forEach(p => { if (p.supplierName) names.add(p.supplierName.trim()); });
+      openingBalances.filter(o => o && o.ledger === 'supplier' && o.partyName).forEach(o => names.add(o.partyName.trim()));
       dl.innerHTML = Array.from(names).map(n => `<option value="${escapeHtml(n)}">`).join('');
     }
 
@@ -6774,6 +6792,90 @@
       document.getElementById('payment-modal').classList.remove('active');
     }
 
+    function updateOpeningBalanceForm() {
+      const ledger = document.getElementById('opening_ledger').value;
+      const partyLabel = document.getElementById('opening_party_label');
+      const partyInput = document.getElementById('opening_party_name');
+      const side = document.getElementById('opening_side');
+      const isSupplier = ledger === 'supplier';
+      partyLabel.textContent = isSupplier ? 'Supplier Name' : 'Client / Party Name';
+      partyInput.placeholder = isSupplier ? 'Supplier Company Name' : 'Customer Name';
+      partyInput.setAttribute('list', isSupplier ? 'supplier-datalist' : 'party-datalist');
+      side.innerHTML = isSupplier
+        ? '<option value="due">Payable to Supplier</option><option value="advance">Advance Paid to Supplier</option>'
+        : '<option value="due">Outstanding Due from Client</option><option value="advance">Advance Received from Client</option>';
+      if (isSupplier) updateSupplierDatalist(); else updatePartyDatalist();
+    }
+
+    function openOpeningBalanceModal(ledger = 'client', partyName = '') {
+      document.getElementById('opening_ledger').value = ledger;
+      updateOpeningBalanceForm();
+      document.getElementById('opening_party_name').value = partyName || '';
+      document.getElementById('opening_date').value = new Date().toISOString().split('T')[0];
+      document.getElementById('opening_amount').value = '';
+      document.getElementById('opening_notes').value = '';
+      document.getElementById('opening-balance-modal').classList.add('active');
+    }
+
+    function closeOpeningBalanceModal() {
+      document.getElementById('opening-balance-modal').classList.remove('active');
+    }
+
+    function saveOpeningBalance() {
+      const ledger = document.getElementById('opening_ledger').value;
+      const partyName = document.getElementById('opening_party_name').value.trim();
+      const date = document.getElementById('opening_date').value || new Date().toISOString().split('T')[0];
+      const amount = parseFloat(document.getElementById('opening_amount').value) || 0;
+      const side = document.getElementById('opening_side').value;
+      const notes = document.getElementById('opening_notes').value.trim();
+      if (!partyName) { alert('Please enter a party name.'); return; }
+      if (amount <= 0) { alert('Please enter a valid opening balance.'); return; }
+
+      const entry = { id: 'opening_' + Date.now(), ledger, partyName, date, amount, side, notes, createdAt: new Date().toISOString() };
+      openingBalances.push(entry);
+      saveOpeningBalancesToStorage();
+      closeOpeningBalanceModal();
+      renderLedgerList();
+      renderSupplierLedgerList();
+      if (ledger === 'client') {
+        currentSelectedParty = partyName;
+        openLedgerDetail(partyName);
+      } else {
+        currentSelectedSupplier = partyName;
+        openSupplierLedgerDetail(partyName);
+      }
+      if (typeof HistoryManager !== 'undefined') {
+        HistoryManager.recordAction({
+          title: `Add Opening Balance ₹${amount.toFixed(2)}`,
+          undoFn: () => { openingBalances = openingBalances.filter(item => item.id !== entry.id); saveOpeningBalancesToStorage(); renderLedgerList(); renderSupplierLedgerList(); },
+          redoFn: () => { openingBalances.push(entry); saveOpeningBalancesToStorage(); renderLedgerList(); renderSupplierLedgerList(); }
+        });
+        showToast('Opening balance saved', () => HistoryManager.undoGlobal());
+      } else showToast('Opening balance saved');
+    }
+
+    function deleteOpeningBalance(id, partyName, ledger, skipConfirm = false) {
+      const index = openingBalances.findIndex(entry => entry.id === id);
+      if (index === -1) { showToast('Opening balance not found'); return; }
+      const entry = openingBalances[index];
+      const formattedAmount = (parseFloat(entry.amount) || 0).toFixed(2);
+      if (!skipConfirm && !confirm(`Delete the opening balance of ₹${formattedAmount} for ${entry.partyName}?`)) return;
+      openingBalances.splice(index, 1);
+      saveOpeningBalancesToStorage();
+      renderLedgerList();
+      renderSupplierLedgerList();
+      if (ledger === 'supplier' && partyName) openSupplierLedgerDetail(partyName);
+      if (ledger === 'client' && partyName) openLedgerDetail(partyName);
+      if (!skipConfirm && typeof HistoryManager !== 'undefined') {
+        HistoryManager.recordAction({
+          title: `Delete Opening Balance ₹${formattedAmount}`,
+          undoFn: () => { openingBalances.splice(index, 0, entry); saveOpeningBalancesToStorage(); renderLedgerList(); renderSupplierLedgerList(); },
+          redoFn: () => deleteOpeningBalance(entry.id, partyName, ledger, true)
+        });
+        showToast('Opening balance deleted', () => HistoryManager.undoGlobal());
+      } else if (!skipConfirm) showToast('Opening balance deleted');
+    }
+
     function savePayment() {
       const partyName = document.getElementById('pay_party_name').value.trim() || 'Cash / General Buyer';
       const date = document.getElementById('pay_date').value || new Date().toISOString().split('T')[0];
@@ -6843,6 +6945,7 @@
         const name = (p.partyName || '').trim();
         if (name) parties.add(name); 
       });
+      openingBalances.filter(o => o && o.ledger === 'client' && o.partyName).forEach(o => parties.add(o.partyName.trim()));
 
       if (datalist) {
         datalist.innerHTML = Array.from(parties).map(name => `<option value="${escapeHtml(name)}">`).join('');
@@ -9318,32 +9421,8 @@
     }
 
     // =========================================================================
-    // ZERO DIGITAL FOOTPRINT SECURE SHREDDER & PANIC WIPE ENGINE
+    // DATA RESET & BACKUP EXPORT ENGINE
     // =========================================================================
-    function secureShredAllBills() {
-      if (!confirm('Are you sure you want to permanently delete all bill records? This cannot be undone. Proceed?')) {
-        return;
-      }
-
-      // Step 1: Overwrite data with random bytes (DoD 3-pass simulation)
-      for (let pass = 0; pass < 3; pass++) {
-        const dummyNoise = Array.from({ length: 2000 }, () => Math.random().toString(36).substring(2)).join('');
-        localStorage.setItem(STORAGE_KEY_BILLS, dummyNoise);
-        localStorage.setItem(STORAGE_KEY_PAYMENTS, dummyNoise);
-      }
-
-      // Step 2: Remove keys completely
-      localStorage.removeItem(STORAGE_KEY_BILLS);
-      localStorage.removeItem(STORAGE_KEY_PAYMENTS);
-
-      bills = [];
-      payments = [];
-
-      updateStats();
-      renderBillsList();
-      showToast('All bill records deleted.');
-    }
-
     function panicNuclearReset() {
       if (!confirm('Delete ALL companies, invoices, stock, ledgers, settings and custom units on this device? Save an all-company JSON backup first.')) {
         return;
@@ -9363,40 +9442,14 @@
       location.reload();
     }
 
-    // =========================================================================
-    // STORAGE EXPORT & SYNC ENGINE
-    // =========================================================================
-    let penDriveDirHandle = null;
-
     async function exportToPenDrive(type = 'json') {
       if (type === 'csv') return window.ExportData.exportCsv('invoices');
       const dateStr = new Date().toISOString().split('T')[0];
-      const companyFileName = (companyProfile.name || 'Company').replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 50) || 'Company';
-      let fileContent = '';
-      let defaultFileName = '';
-      let mimeType = '';
-      let fileDesc = '';
-
-      if (type === 'json') {
-        const data = CompanyStore.exportAll();
-        fileContent = JSON.stringify(data, null, 2);
-        defaultFileName = `Vyapar_Sathi_v2.0.0_All_Companies_Backup_${dateStr}.json`;
-        mimeType = 'application/json';
-        fileDesc = 'Vyapar Sathi Backup JSON File';
-      } else if (type === 'csv') {
-        if (bills.length === 0) {
-          alert('No bills to export.');
-          return;
-        }
-        let csv = 'Invoice No,Date,Company Name,Buyer Name,Address,Vehicle No,Place of Supply,GSTIN,Items Count,Subtotal,Tax,Total Amount,Status\n';
-        bills.forEach(b => {
-          csv += `"${b.invoiceNo || ''}","${b.date || ''}","${(b.companyName || '').replace(/"/g, '""')}","${(b.buyerName || '').replace(/"/g, '""')}","${(b.address || '').replace(/"/g, '""')}","${b.vehicleNo || ''}","${b.placeOfSupply || ''}","${b.gstin || ''}",${(b.items || []).length},${b.subTotal || 0},${(b.cgstAmount || 0) + (b.sgstAmount || 0) + (b.igstAmount || 0)},${b.grandTotal || 0},"${b.status || ''}"\n`;
-        });
-        fileContent = csv;
-        defaultFileName = `${companyFileName}_Records_${dateStr}.csv`;
-        mimeType = 'text/csv;charset=utf-8;';
-        fileDesc = 'Excel CSV File';
-      }
+      const data = CompanyStore.exportAll();
+      const fileContent = JSON.stringify(data, null, 2);
+      const defaultFileName = `Vyapar_Sathi_v2.0.2_All_Companies_Backup_${dateStr}.json`;
+      const mimeType = 'application/json';
+      const fileDesc = 'Vyapar Sathi Backup JSON File';
 
       // Android WebView cannot reliably download Blob URLs. Use the native
       // document picker first so JSON backups and every CSV export save to a
@@ -9414,12 +9467,11 @@
       // Method 1: Modern File System Access API (native desktop browsers)
       if ('showSaveFilePicker' in window) {
         try {
-          const ext = type === 'json' ? '.json' : '.csv';
           const handle = await window.showSaveFilePicker({
             suggestedName: defaultFileName,
             types: [{
               description: fileDesc,
-              accept: { [mimeType]: [ext] }
+              accept: { [mimeType]: ['.json'] }
             }]
           });
           const writable = await handle.createWritable();
@@ -9448,125 +9500,6 @@
       showToast('Backup downloaded successfully!');
     }
 
-    function exportDatabaseJSON() {
-      exportToPenDrive('json');
-    }
-
-    function exportBillsCSV() {
-      exportToPenDrive('csv');
-    }
-
-    async function selectPenDriveFolder() {
-      if (!('showDirectoryPicker' in window)) {
-        alert('Direct folder sync is supported in modern browsers on PC. On mobile, use the "Save Backup" button to choose your storage location!');
-        return false;
-      }
-      try {
-        penDriveDirHandle = await window.showDirectoryPicker({
-          id: 'pen-drive-sync',
-          mode: 'readwrite'
-        });
-        const infoEl = document.getElementById('pendrive-folder-status');
-        if (infoEl) {
-          infoEl.innerHTML = `Connected Sync Folder: <strong>${escapeHtml(penDriveDirHandle.name)}</strong>`;
-          infoEl.style.display = 'block';
-        }
-        return true;
-      } catch (err) {
-        if (err.name === 'AbortError') return false;
-        alert('Could not access folder: ' + err.message);
-        return false;
-      }
-    }
-
-    async function syncToConnectedPenDrive(action = 'save') {
-      if (!penDriveDirHandle) {
-        const ok = await selectPenDriveFolder();
-        if (!ok || !penDriveDirHandle) return;
-      }
-
-      const syncFileName = CompanyStore.getActive() === 'default' ? 'InvoiceCRM_Database_Sync.json' : 'InvoiceCRM_Database_Sync_' + CompanyStore.getActive() + '.json';
-      if (action === 'save') {
-        try {
-          const data = {
-            version: "2.0",
-            appName: "Vyapar Sathi",
-            lastSync: new Date().toISOString(),
-            companyProfile,
-            bills,
-            payments,
-            inventory,
-            purchases,
-            suppliers,
-            supplierPayments,
-            customUnits: window.CustomUnits.getAll()
-          };
-          const fileHandle = await penDriveDirHandle.getFileHandle(syncFileName, { create: true });
-          const writable = await fileHandle.createWritable();
-          await writable.write(JSON.stringify(data, null, 2));
-          await writable.close();
-          showToast('Saved: ' + syncFileName);
-        } catch (err) {
-          alert('Sync save failed: ' + err.message);
-          penDriveDirHandle = null;
-        }
-      } else if (action === 'load') {
-        try {
-          let fileHandle = null;
-          try {
-            fileHandle = await penDriveDirHandle.getFileHandle(syncFileName, { create: false });
-          } catch (e) {
-            if (CompanyStore.getActive() !== 'default') throw e;
-            fileHandle = await penDriveDirHandle.getFileHandle('Annapurna_Database_Sync.json', { create: false });
-          }
-          const file = await fileHandle.getFile();
-          const text = await file.text();
-          const imported = JSON.parse(text);
-          if (Array.isArray(imported.customUnits)) window.CustomUnits.restore(imported.customUnits);
-          if (imported.bills && Array.isArray(imported.bills)) {
-            bills = imported.bills;
-            saveBillsToStorage();
-          }
-          if (imported.payments && Array.isArray(imported.payments)) {
-            payments = imported.payments;
-            savePaymentsToStorage();
-          }
-          if (imported.inventory && Array.isArray(imported.inventory)) {
-            inventory = imported.inventory;
-            saveInventoryToStorage();
-          }
-          if (imported.purchases && Array.isArray(imported.purchases)) {
-            purchases = imported.purchases;
-            savePurchasesToStorage();
-          }
-          if (imported.suppliers && Array.isArray(imported.suppliers)) {
-            suppliers = imported.suppliers;
-            saveSuppliersToStorage();
-          }
-          if (imported.supplierPayments && Array.isArray(imported.supplierPayments)) {
-            supplierPayments = imported.supplierPayments;
-            saveSupplierPaymentsToStorage();
-          }
-          if (imported.companyProfile) {
-            companyProfile = Object.assign({}, CompanyStore.getActive() === 'default' ? DEFAULT_PROFILE : CompanyStore.blankProfile(imported.companyProfile.name || companyProfile.name), imported.companyProfile);
-            localStorage.setItem(STORAGE_KEY_PROFILE, JSON.stringify(companyProfile));
-            syncProfileInputs();
-          }
-          showToast('Loaded all data from ' + fileHandle.name);
-          updateStats();
-          renderBillsList();
-          if (typeof renderLedgerList === 'function') renderLedgerList();
-          if (typeof renderInventoryList === 'function') renderInventoryList();
-          if (typeof renderPurchaseBillsList === 'function') renderPurchaseBillsList();
-          initDefaultForm();
-        } catch (err) {
-          alert('Could not load backup from selected folder: ' + err.message);
-        }
-      }
-    }
-
-    
-
     function importDatabaseJSON(event) {
       const file = event.target.files[0];
       if (!file) return;
@@ -9582,8 +9515,8 @@
             location.reload();
             return;
           }
-          if (!imported || typeof imported !== 'object' || Array.isArray(imported) || !['bills', 'payments', 'inventory', 'purchases', 'suppliers', 'supplierPayments', 'companyProfile', 'customUnits'].some(key => Object.prototype.hasOwnProperty.call(imported, key))) throw new Error('Invalid backup file.');
-          for (const key of ['bills', 'payments', 'inventory', 'purchases', 'suppliers', 'supplierPayments', 'customUnits']) {
+          if (!imported || typeof imported !== 'object' || Array.isArray(imported) || !['bills', 'payments', 'openingBalances', 'inventory', 'purchases', 'suppliers', 'supplierPayments', 'companyProfile', 'customUnits'].some(key => Object.prototype.hasOwnProperty.call(imported, key))) throw new Error('Invalid backup file.');
+          for (const key of ['bills', 'payments', 'openingBalances', 'inventory', 'purchases', 'suppliers', 'supplierPayments', 'customUnits']) {
             if (Object.prototype.hasOwnProperty.call(imported, key) && !Array.isArray(imported[key])) throw new Error('Invalid backup: ' + key + ' must be a list.');
           }
           if (Object.prototype.hasOwnProperty.call(imported, 'companyProfile') && (!imported.companyProfile || typeof imported.companyProfile !== 'object' || Array.isArray(imported.companyProfile))) throw new Error('Invalid company profile in backup.');
@@ -9596,6 +9529,10 @@
           if (imported.payments && Array.isArray(imported.payments)) {
             payments = imported.payments;
             savePaymentsToStorage();
+          }
+          if (imported.openingBalances && Array.isArray(imported.openingBalances)) {
+            openingBalances = imported.openingBalances;
+            saveOpeningBalancesToStorage();
           }
           if (imported.inventory && Array.isArray(imported.inventory)) {
             inventory = imported.inventory;
@@ -9969,6 +9906,7 @@
   </script>
   <script src="custom-units.js"></script>
   <script src="payment-ageing.js"></script>
+  <script src="xlsx.full.min.js"></script>
   <script src="exports.js"></script>
 </body>
 </html>

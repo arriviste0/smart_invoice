@@ -15,12 +15,14 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
+const WEB_ROOT = path.join(__dirname, '..', 'web');
+
 const server = http.createServer((req, res) => {
   let reqPath = req.url.split('?')[0];
   if (reqPath === '/' || reqPath === '') reqPath = '/index.html';
 
   const safePath = path.normalize(reqPath).replace(/^(\.\.[\/\\])+/, '');
-  const filePath = path.join(__dirname, safePath);
+  const filePath = path.join(WEB_ROOT, safePath);
 
   fs.stat(filePath, (err, stats) => {
     if (err || !stats.isFile()) {

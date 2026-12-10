@@ -58,10 +58,9 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(true);
         settings.setBuiltInZoomControls(false);
 
-        // Assets Loader supporting both /web/ and /assets/
+        // Serve android/app/src/main/assets/ under https://appassets.androidplatform.net/web/
         final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
                 .addPathHandler("/web/", new WebViewAssetLoader.AssetsPathHandler(this))
-                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
 
         // Native Print and Android Interface Bridge

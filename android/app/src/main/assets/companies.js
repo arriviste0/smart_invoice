@@ -3,7 +3,7 @@
   'use strict';
   const REGISTRY = 'atc_companies_registry_v1';
   const ACTIVE = 'atc_active_company_v1';
-  const legacyKeys = ['atc_company_profile', 'atc_bills_data', 'atc_payments_data', 'atc_inventory_data', 'atc_purchases_data', 'atc_suppliers_data', 'atc_supplier_payments_data', 'atc_custom_units'];
+  const legacyKeys = ['atc_company_profile', 'atc_bills_data', 'atc_payments_data', 'atc_opening_balances_data', 'atc_inventory_data', 'atc_purchases_data', 'atc_suppliers_data', 'atc_supplier_payments_data', 'atc_custom_units'];
   let companies;
   try {
     const saved = JSON.parse(localStorage.getItem(REGISTRY) || 'null');
@@ -66,7 +66,7 @@
     });
     if (!ids.has(backup.storage[ACTIVE])) throw new Error('The selected company in this backup is invalid.');
     for (const [name, value] of entries) {
-      if (/(?:^|_)atc_(?:bills_data|payments_data|inventory_data|purchases_data|suppliers_data|supplier_payments_data|custom_units)$/.test(name)) {
+      if (/(?:^|_)atc_(?:bills_data|payments_data|opening_balances_data|inventory_data|purchases_data|suppliers_data|supplier_payments_data|custom_units)$/.test(name)) {
         let data;
         try { data = JSON.parse(value); } catch (_) { throw new Error('A record list in this backup is invalid.'); }
         if (!Array.isArray(data)) throw new Error('A record list in this backup is invalid.');

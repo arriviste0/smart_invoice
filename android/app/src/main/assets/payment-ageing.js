@@ -202,5 +202,3 @@
 
   document.addEventListener('DOMContentLoaded', addControls);
 })();
-
-

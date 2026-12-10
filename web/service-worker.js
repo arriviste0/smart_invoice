@@ -1,5 +1,5 @@
-// Offline Service Worker for Vyapar Sathi v2.0.0
-const CACHE_NAME = 'vyapar-sathi-v2.0.4';
+// Offline Service Worker for Vyapar Sathi v2.0.2
+const CACHE_NAME = 'vyapar-sathi-v2.0.5';
 const ASSETS = [
   './',
   './index.html',
@@ -11,8 +11,8 @@ const ASSETS = [
   './xlsx.full.min.js',
   './exports.js',
   './manifest.json',
-  './app-launcher-192.png',
-  './app-launcher-512.png'
+  './assets/app-launcher-192.png',
+  './assets/app-launcher-512.png'
 ];
 
 self.addEventListener('install', (event) => {

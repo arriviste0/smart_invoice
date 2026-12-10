@@ -6,7 +6,7 @@
   <title>Vyapar Sathi v2.0.2 — Invoicing &amp; Ledger</title>
   <meta name="description" content="Simple, offline invoicing, stock and customer ledger">
   <link rel="manifest" href="manifest.json">
-  <link rel="icon" type="image/png" href="app-launcher-192.png">
+  <link rel="icon" type="image/png" href="assets/app-launcher-192.png">
   <meta name="theme-color" content="#f4f5f0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -2169,8 +2169,6 @@
       .bill-summary-bar,
       .toast,
       #payment-modal,
-      #install-modal,
-      #shred-modal,
       .modal-overlay:not(.active) {
         display: none !important;
       }
@@ -2498,7 +2496,7 @@
   <div id="app-opening-splash" class="app-opening-splash no-print" onclick="dismissOpeningSplash()">
     <div class="splash-content">
       <div class="splash-logo-box">
-        <img src="app-launcher-192.png" alt="" width="76" height="76">
+        <img src="assets/app-launcher-192.png" alt="" width="76" height="76">
       </div>
       <h1 class="splash-title" id="splash-company-name">Vyapar Sathi</h1>
       <div class="splash-badge-pill">Billing &amp; business workspace</div>
@@ -4023,48 +4021,6 @@
     // Units preset (Clean 4 options without brackets)
     const PRESET_UNITS = ["sqmt", "sqfeet", "pcs", "rft", "cft"];
 
-    let deferredPrompt = null;
-
-    // Listen for PWA install prompt
-    window.addEventListener('beforeinstallprompt', (e) => {
-      e.preventDefault();
-      deferredPrompt = e;
-      const btn = document.getElementById('install-app-btn');
-      if (btn) {
-        btn.style.boxShadow = '0 0 0 3px rgba(251, 191, 36, 0.4)';
-      }
-    });
-
-    window.addEventListener('appinstalled', () => {
-      deferredPrompt = null;
-      showToast('Vyapar Sathi installed successfully!');
-    });
-
-    function handleInstallClick() {
-      if (deferredPrompt) {
-        deferredPrompt.prompt();
-        deferredPrompt.userChoice.then((choiceResult) => {
-          if (choiceResult.outcome === 'accepted') {
-            showToast('Installing Vyapar Sathi...');
-          }
-          deferredPrompt = null;
-        });
-      } else {
-        openInstallModal();
-      }
-    }
-
-    function openInstallModal() {
-      const m = document.getElementById('install-modal');
-      if (m) m.classList.add('active');
-      else showToast('To install: click browser menu (⋮) and choose "Install app"');
-    }
-
-    function closeInstallModal() {
-      const m = document.getElementById('install-modal');
-      if (m) m.classList.remove('active');
-    }
-
     // Opening Splash Animation Controller
     function dismissOpeningSplash() {
       const splash = document.getElementById('app-opening-splash');
@@ -4421,30 +4377,6 @@
         HistoryManager.redoPurchase();
       } else {
         HistoryManager.redoGlobal();
-      }
-    }
-
-    // Global Search Controller for Desktop Top Bar
-    function handleGlobalSearch(val) {
-      const activeSection = document.querySelector('.view-section.active');
-      const vId = activeSection ? activeSection.id : '';
-      if (vId === 'view-bills') {
-        const inp = document.getElementById('bill-search-input');
-        if (inp) { inp.value = val; renderBillsList(); }
-      } else if (vId === 'view-inventory') {
-        const inp1 = document.getElementById('purchase-search-input');
-        if (inp1) { inp1.value = val; renderPurchaseBillsList(); }
-        const inp2 = document.getElementById('inventory-search-input');
-        if (inp2) { inp2.value = val; renderInventoryList(); }
-      } else if (vId === 'view-ledger') {
-        const inp1 = document.getElementById('ledger-search-input');
-        if (inp1) { inp1.value = val; renderLedgerList(); }
-        const inp2 = document.getElementById('supplier-ledger-search-input');
-        if (inp2) { inp2.value = val; renderSupplierLedgerList(); }
-      } else {
-        switchView('bills');
-        const inp = document.getElementById('bill-search-input');
-        if (inp) { inp.value = val; renderBillsList(); }
       }
     }
 
@@ -9489,35 +9421,8 @@
     }
 
     // =========================================================================
-    // ZERO DIGITAL FOOTPRINT SECURE SHREDDER & PANIC WIPE ENGINE
+    // DATA RESET & BACKUP EXPORT ENGINE
     // =========================================================================
-    function secureShredAllBills() {
-      if (!confirm('Are you sure you want to permanently delete all bill records? This cannot be undone. Proceed?')) {
-        return;
-      }
-
-      // Step 1: Overwrite data with random bytes (DoD 3-pass simulation)
-      for (let pass = 0; pass < 3; pass++) {
-        const dummyNoise = Array.from({ length: 2000 }, () => Math.random().toString(36).substring(2)).join('');
-        localStorage.setItem(STORAGE_KEY_BILLS, dummyNoise);
-        localStorage.setItem(STORAGE_KEY_PAYMENTS, dummyNoise);
-        localStorage.setItem(STORAGE_KEY_OPENING_BALANCES, dummyNoise);
-      }
-
-      // Step 2: Remove keys completely
-      localStorage.removeItem(STORAGE_KEY_BILLS);
-      localStorage.removeItem(STORAGE_KEY_PAYMENTS);
-      localStorage.removeItem(STORAGE_KEY_OPENING_BALANCES);
-
-      bills = [];
-      payments = [];
-      openingBalances = [];
-
-      updateStats();
-      renderBillsList();
-      showToast('All bill records deleted.');
-    }
-
     function panicNuclearReset() {
       if (!confirm('Delete ALL companies, invoices, stock, ledgers, settings and custom units on this device? Save an all-company JSON backup first.')) {
         return;
@@ -9537,40 +9442,14 @@
       location.reload();
     }
 
-    // =========================================================================
-    // STORAGE EXPORT & SYNC ENGINE
-    // =========================================================================
-    let penDriveDirHandle = null;
-
     async function exportToPenDrive(type = 'json') {
       if (type === 'csv') return window.ExportData.exportCsv('invoices');
       const dateStr = new Date().toISOString().split('T')[0];
-      const companyFileName = (companyProfile.name || 'Company').replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 50) || 'Company';
-      let fileContent = '';
-      let defaultFileName = '';
-      let mimeType = '';
-      let fileDesc = '';
-
-      if (type === 'json') {
-        const data = CompanyStore.exportAll();
-        fileContent = JSON.stringify(data, null, 2);
-        defaultFileName = `Vyapar_Sathi_v2.0.2_All_Companies_Backup_${dateStr}.json`;
-        mimeType = 'application/json';
-        fileDesc = 'Vyapar Sathi Backup JSON File';
-      } else if (type === 'csv') {
-        if (bills.length === 0) {
-          alert('No bills to export.');
-          return;
-        }
-        let csv = 'Invoice No,Date,Company Name,Buyer Name,Address,Vehicle No,Place of Supply,GSTIN,Items Count,Subtotal,Tax,Total Amount,Status\n';
-        bills.forEach(b => {
-          csv += `"${b.invoiceNo || ''}","${b.date || ''}","${(b.companyName || '').replace(/"/g, '""')}","${(b.buyerName || '').replace(/"/g, '""')}","${(b.address || '').replace(/"/g, '""')}","${b.vehicleNo || ''}","${b.placeOfSupply || ''}","${b.gstin || ''}",${(b.items || []).length},${b.subTotal || 0},${(b.cgstAmount || 0) + (b.sgstAmount || 0) + (b.igstAmount || 0)},${b.grandTotal || 0},"${b.status || ''}"\n`;
-        });
-        fileContent = csv;
-        defaultFileName = `${companyFileName}_Records_${dateStr}.csv`;
-        mimeType = 'text/csv;charset=utf-8;';
-        fileDesc = 'Excel CSV File';
-      }
+      const data = CompanyStore.exportAll();
+      const fileContent = JSON.stringify(data, null, 2);
+      const defaultFileName = `Vyapar_Sathi_v2.0.2_All_Companies_Backup_${dateStr}.json`;
+      const mimeType = 'application/json';
+      const fileDesc = 'Vyapar Sathi Backup JSON File';
 
       // Android WebView cannot reliably download Blob URLs. Use the native
       // document picker first so JSON backups and every CSV export save to a
@@ -9588,12 +9467,11 @@
       // Method 1: Modern File System Access API (native desktop browsers)
       if ('showSaveFilePicker' in window) {
         try {
-          const ext = type === 'json' ? '.json' : '.csv';
           const handle = await window.showSaveFilePicker({
             suggestedName: defaultFileName,
             types: [{
               description: fileDesc,
-              accept: { [mimeType]: [ext] }
+              accept: { [mimeType]: ['.json'] }
             }]
           });
           const writable = await handle.createWritable();
@@ -9621,130 +9499,6 @@
       setTimeout(() => URL.revokeObjectURL(url), 30000);
       showToast('Backup downloaded successfully!');
     }
-
-    function exportDatabaseJSON() {
-      exportToPenDrive('json');
-    }
-
-    function exportBillsCSV() {
-      exportToPenDrive('csv');
-    }
-
-    async function selectPenDriveFolder() {
-      if (!('showDirectoryPicker' in window)) {
-        alert('Direct folder sync is supported in modern browsers on PC. On mobile, use the "Save Backup" button to choose your storage location!');
-        return false;
-      }
-      try {
-        penDriveDirHandle = await window.showDirectoryPicker({
-          id: 'pen-drive-sync',
-          mode: 'readwrite'
-        });
-        const infoEl = document.getElementById('pendrive-folder-status');
-        if (infoEl) {
-          infoEl.innerHTML = `Connected Sync Folder: <strong>${escapeHtml(penDriveDirHandle.name)}</strong>`;
-          infoEl.style.display = 'block';
-        }
-        return true;
-      } catch (err) {
-        if (err.name === 'AbortError') return false;
-        alert('Could not access folder: ' + err.message);
-        return false;
-      }
-    }
-
-    async function syncToConnectedPenDrive(action = 'save') {
-      if (!penDriveDirHandle) {
-        const ok = await selectPenDriveFolder();
-        if (!ok || !penDriveDirHandle) return;
-      }
-
-      const syncFileName = CompanyStore.getActive() === 'default' ? 'InvoiceCRM_Database_Sync.json' : 'InvoiceCRM_Database_Sync_' + CompanyStore.getActive() + '.json';
-      if (action === 'save') {
-        try {
-          const data = {
-            version: "2.0",
-            appName: "Vyapar Sathi",
-            lastSync: new Date().toISOString(),
-            companyProfile,
-            bills,
-            payments,
-            openingBalances,
-            inventory,
-            purchases,
-            suppliers,
-            supplierPayments,
-            customUnits: window.CustomUnits.getAll()
-          };
-          const fileHandle = await penDriveDirHandle.getFileHandle(syncFileName, { create: true });
-          const writable = await fileHandle.createWritable();
-          await writable.write(JSON.stringify(data, null, 2));
-          await writable.close();
-          showToast('Saved: ' + syncFileName);
-        } catch (err) {
-          alert('Sync save failed: ' + err.message);
-          penDriveDirHandle = null;
-        }
-      } else if (action === 'load') {
-        try {
-          let fileHandle = null;
-          try {
-            fileHandle = await penDriveDirHandle.getFileHandle(syncFileName, { create: false });
-          } catch (e) {
-            if (CompanyStore.getActive() !== 'default') throw e;
-            fileHandle = await penDriveDirHandle.getFileHandle('Annapurna_Database_Sync.json', { create: false });
-          }
-          const file = await fileHandle.getFile();
-          const text = await file.text();
-          const imported = JSON.parse(text);
-          if (Array.isArray(imported.customUnits)) window.CustomUnits.restore(imported.customUnits);
-          if (imported.bills && Array.isArray(imported.bills)) {
-            bills = imported.bills;
-            saveBillsToStorage();
-          }
-          if (imported.payments && Array.isArray(imported.payments)) {
-            payments = imported.payments;
-            savePaymentsToStorage();
-          }
-          if (imported.openingBalances && Array.isArray(imported.openingBalances)) {
-            openingBalances = imported.openingBalances;
-            saveOpeningBalancesToStorage();
-          }
-          if (imported.inventory && Array.isArray(imported.inventory)) {
-            inventory = imported.inventory;
-            saveInventoryToStorage();
-          }
-          if (imported.purchases && Array.isArray(imported.purchases)) {
-            purchases = imported.purchases;
-            savePurchasesToStorage();
-          }
-          if (imported.suppliers && Array.isArray(imported.suppliers)) {
-            suppliers = imported.suppliers;
-            saveSuppliersToStorage();
-          }
-          if (imported.supplierPayments && Array.isArray(imported.supplierPayments)) {
-            supplierPayments = imported.supplierPayments;
-            saveSupplierPaymentsToStorage();
-          }
-          if (imported.companyProfile) {
-            companyProfile = Object.assign({}, CompanyStore.getActive() === 'default' ? DEFAULT_PROFILE : CompanyStore.blankProfile(imported.companyProfile.name || companyProfile.name), imported.companyProfile);
-            localStorage.setItem(STORAGE_KEY_PROFILE, JSON.stringify(companyProfile));
-            syncProfileInputs();
-          }
-          showToast('Loaded all data from ' + fileHandle.name);
-          updateStats();
-          renderBillsList();
-          if (typeof renderLedgerList === 'function') renderLedgerList();
-          if (typeof renderInventoryList === 'function') renderInventoryList();
-          if (typeof renderPurchaseBillsList === 'function') renderPurchaseBillsList();
-          initDefaultForm();
-        } catch (err) {
-          alert('Could not load backup from selected folder: ' + err.message);
-        }
-      }
-    }
-
-    
 
     function importDatabaseJSON(event) {
       const file = event.target.files[0];
