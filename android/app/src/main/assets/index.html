@@ -2667,36 +2667,23 @@
           </div>
           <div id="scan-file-queue" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-bottom:12px;"></div>
 
-          <!-- Choose API (Groq) or Local (PaddleOCR) after upload -->
+          <!-- Choose AI or Local (PaddleOCR) after upload -->
           <div id="scan-engine-choice" style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;padding:14px;margin-bottom:14px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-              <span style="font-weight:800;font-size:0.88rem;color:#0f172a;">OCR Engine &amp; Groq ENV / Model Settings</span>
-              <div style="display:flex;gap:6px;align-items:center;">
-                <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 10px;font-size:0.76rem;" onclick="document.getElementById('scan-env-file-input').click()" title="Load GROQ_API_KEY and GROQ_MODEL from a .env file">Load .env</button>
-                <input type="file" id="scan-env-file-input" accept=".env,.txt,text/plain" style="display:none;" onchange="if(this.files[0]) InvoiceScanner.importEnvFile(this.files[0]); this.value='';">
-              </div>
-            </div>
-            <datalist id="groq-model-options">
-              <option value="qwen/qwen3.8-27b">Qwen 3.8 27B Vision (Recommended)</option>
-              <option value="meta-models/muse-spark-open">Meta Muse Spark Open Vision</option>
-            </datalist>
+            <div style="font-weight:800;font-size:0.88rem;color:#0f172a;margin-bottom:10px;">Choose how to scan the uploaded document(s):</div>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
-              <div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;">
-                <div style="font-weight:800;font-size:0.9rem;color:#0f172a;">API — Groq Vision</div>
-                <div style="font-size:0.76rem;color:#64748b;">Cloud AI vision extraction for printed &amp; handwritten bills, GST tables, and multi-page layouts.</div>
-                <div id="scan-groq-key-box" style="display:flex;flex-direction:column;gap:6px;">
-                  <div style="display:flex;gap:6px;">
-                    <input type="password" id="scan_groq_api_key" class="form-control" style="padding:6px 8px;font-size:0.8rem;" placeholder="GROQ_API_KEY (gsk_... or leave blank for Worker proxy)" onchange="InvoiceScanner.saveInlineGroqInputs()">
-                    <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:0.74rem;" onclick="InvoiceScanner.toggleKeyVisibility('scan_groq_api_key', this)">Show</button>
-                  </div>
-                  <input type="text" id="scan_groq_model" list="groq-model-options" class="form-control" style="padding:6px 8px;font-size:0.8rem;" placeholder="GROQ_MODEL (e.g. qwen/qwen3.8-27b)" onchange="InvoiceScanner.saveInlineGroqInputs()">
+              <div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;justify-content:space-between;">
+                <div>
+                  <div style="font-weight:800;font-size:0.9rem;color:#0f172a;">Scan with AI</div>
+                  <div style="font-size:0.76rem;color:#64748b;margin-top:4px;">Smart cloud AI extraction for printed &amp; handwritten bills, GST tables, and multi-page invoices. Uses the AI provider configured in Settings.</div>
                 </div>
-                <button type="button" class="btn btn-primary" onclick="InvoiceScanner.runScan('api')">Scan with Groq API</button>
+                <button type="button" class="btn btn-primary" onclick="InvoiceScanner.runScan('api')">Scan with AI</button>
               </div>
-              <div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;">
-                <div style="font-weight:800;font-size:0.9rem;color:#0f172a;">Local — PaddleOCR</div>
-                <div style="font-size:0.76rem;color:#64748b;">100% offline local OCR via <code>scripts/Start-PaddleOCR.bat</code> (with automatic browser OCR fallback).</div>
-                <span id="paddle-health-badge" style="font-size:0.74rem;font-weight:700;padding:4px 8px;border-radius:6px;background:#fef3c7;color:#92400e;">Checking local PaddleOCR server...</span>
+              <div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;justify-content:space-between;">
+                <div>
+                  <div style="font-weight:800;font-size:0.9rem;color:#0f172a;">Local — PaddleOCR</div>
+                  <div style="font-size:0.76rem;color:#64748b;margin-top:4px;">100% offline local OCR via <code>scripts/Start-PaddleOCR.bat</code> (with automatic browser OCR fallback).</div>
+                  <span id="paddle-health-badge" style="display:inline-block;margin-top:6px;font-size:0.74rem;font-weight:700;padding:4px 8px;border-radius:6px;background:#fef3c7;color:#92400e;">Checking local PaddleOCR server...</span>
+                </div>
                 <button type="button" class="btn btn-accent" onclick="InvoiceScanner.runScan('local')">Scan Locally (PaddleOCR)</button>
               </div>
             </div>
@@ -3686,22 +3673,40 @@
           <!-- Invoice Scanner & OCR Settings -->
           <div class="card" style="margin-top: 16px;">
             <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-              <span>Invoice Scanner &amp; OCR (Groq API &amp; Local PaddleOCR)</span>
-              <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 10px;font-size:0.76rem;" onclick="document.getElementById('scan-env-file-input').click()">Load .env</button>
+              <span>Invoice Scanner &amp; AI Settings</span>
+              <div>
+                <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 10px;font-size:0.76rem;" onclick="document.getElementById('scan-env-file-input').click()">Load .env</button>
+                <input type="file" id="scan-env-file-input" accept=".env,.txt,text/plain" style="display:none;" onchange="if(this.files[0]) InvoiceScanner.importEnvFile(this.files[0]); this.value='';">
+              </div>
             </div>
+            <datalist id="ai-model-options"></datalist>
             <div class="form-grid">
+              <div class="form-group">
+                <label>AI Provider (used by "Scan with AI")</label>
+                <select id="cfg_ai_provider" class="form-control" onchange="InvoiceScanner.onProviderSelectChange(this.value)">
+                  <option value="groq">Groq Vision</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="openai">ChatGPT (OpenAI)</option>
+                  <option value="claude">Anthropic Claude</option>
+                  <option value="documentai">Google Document AI</option>
+                </select>
+              </div>
+              <div class="form-group" id="cfg_ai_model_group">
+                <label id="cfg_ai_model_label">Model</label>
+                <input type="text" id="cfg_ai_model" list="ai-model-options" class="form-control" placeholder="qwen/qwen3.8-27b">
+              </div>
               <div class="form-group" style="grid-column: 1 / -1;">
-                <label>Groq API Key (GROQ_API_KEY)</label>
+                <label id="cfg_ai_key_label">API Key</label>
                 <div style="display:flex;gap:6px;">
-                  <input type="password" id="cfg_groq_api_key" class="form-control" placeholder="gsk_...">
-                  <button type="button" class="btn btn-secondary btn-sm" style="padding:0 12px;" onclick="InvoiceScanner.toggleKeyVisibility('cfg_groq_api_key', this)">Show</button>
+                  <input type="password" id="cfg_ai_api_key" class="form-control" placeholder="Enter API key">
+                  <button type="button" class="btn btn-secondary btn-sm" style="padding:0 12px;" onclick="InvoiceScanner.toggleKeyVisibility('cfg_ai_api_key', this)">Show</button>
                 </div>
               </div>
-              <div class="form-group">
-                <label>Groq Vision Model (GROQ_MODEL)</label>
-                <input type="text" id="cfg_groq_model" list="groq-model-options" class="form-control" placeholder="qwen/qwen3.8-27b">
+              <div class="form-group" id="cfg_ai_endpoint_group" style="grid-column: 1 / -1; display:none;">
+                <label id="cfg_ai_endpoint_label">Document AI Processor URL</label>
+                <input type="text" id="cfg_ai_endpoint" class="form-control" placeholder="https://us-documentai.googleapis.com/v1/projects/PROJECT_ID/locations/us/processors/PROCESSOR_ID:process">
               </div>
-              <div class="form-group">
+              <div class="form-group" style="grid-column: 1 / -1;">
                 <label>Local PaddleOCR Server URL</label>
                 <input type="text" id="cfg_paddle_url" class="form-control" placeholder="http://127.0.0.1:8765">
               </div>

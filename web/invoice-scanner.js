@@ -3,58 +3,164 @@
   'use strict';
 
   const SETTINGS_KEY = 'vyapar_ocr_settings_v1';
-  const DEFAULT_SETTINGS = {
-    groqApiKey: '',
-    groqModel: 'qwen/qwen3.8-27b',
-    paddleUrl: 'http://127.0.0.1:8765',
-    autoAddNewStock: true,
-    autoSyncStockQty: true
+  const PROVIDERS = {
+    groq: {
+      label: 'Groq Vision',
+      defaultModel: 'qwen/qwen3.8-27b',
+      models: ['qwen/qwen3.8-27b', 'meta-models/muse-spark-open'],
+      keyLabel: 'Groq API Key (leave blank if using Worker proxy)',
+      keyPlaceholder: 'gsk_...',
+      maxImages: 3
+    },
+    gemini: {
+      label: 'Google Gemini',
+      defaultModel: 'gemini-2.5-flash',
+      models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+      keyLabel: 'Google Gemini API Key',
+      keyPlaceholder: 'AIza...',
+      maxImages: 5
+    },
+    openai: {
+      label: 'ChatGPT (OpenAI)',
+      defaultModel: 'gpt-4o-mini',
+      models: ['gpt-4o-mini', 'gpt-4o'],
+      keyLabel: 'OpenAI API Key',
+      keyPlaceholder: 'sk-...',
+      maxImages: 5
+    },
+    claude: {
+      label: 'Anthropic Claude',
+      defaultModel: 'claude-sonnet-4-5',
+      models: ['claude-sonnet-4-5', 'claude-haiku-4-5'],
+      keyLabel: 'Anthropic API Key',
+      keyPlaceholder: 'sk-ant-...',
+      maxImages: 5
+    },
+    documentai: {
+      label: 'Google Document AI',
+      defaultModel: 'invoice-parser',
+      models: ['invoice-parser'],
+      keyLabel: 'OAuth Access Token (Bearer) or API Key',
+      keyPlaceholder: 'ya29.... or AIza...',
+      needsEndpoint: true,
+      maxImages: 1
+    }
   };
   const DEPRECATED_GROQ_MODELS = new Set([
     'meta-llama/llama-4-scout-17b-16e-instruct',
     'meta-llama/llama-4-maverick-17b-128e-instruct'
   ]);
+  const DEFAULT_SETTINGS = {
+    aiProvider: 'groq',
+    paddleUrl: 'http://127.0.0.1:8765',
+    autoAddNewStock: true,
+    autoSyncStockQty: true,
+    providers: {
+      groq: { apiKey: '', model: 'qwen/qwen3.8-27b', endpoint: '' },
+      gemini: { apiKey: '', model: 'gemini-2.5-flash', endpoint: '' },
+      openai: { apiKey: '', model: 'gpt-4o-mini', endpoint: '' },
+      claude: { apiKey: '', model: 'claude-sonnet-4-5', endpoint: '' },
+      documentai: { apiKey: '', model: 'invoice-parser', endpoint: '' }
+    }
+  };
 
   let queuedFiles = [];
   let scannedInvoices = [];
   let activeCameraStream = null;
   let lastEngineUsed = '';
 
+  function cloneDefaults() {
+    return JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+  }
+
   function loadSettings() {
     const baked = (window.VYAPAR_OCR_CONFIG && typeof window.VYAPAR_OCR_CONFIG === 'object') ? window.VYAPAR_OCR_CONFIG : {};
-    try {
-      const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-      const merged = Object.assign({}, DEFAULT_SETTINGS, baked, parsed || {});
-      if (!merged.groqApiKey && baked.groqApiKey) merged.groqApiKey = baked.groqApiKey;
-      if (!merged.groqModel || DEPRECATED_GROQ_MODELS.has(merged.groqModel)) {
-        merged.groqModel = (baked.groqModel && !DEPRECATED_GROQ_MODELS.has(baked.groqModel)) ? baked.groqModel : DEFAULT_SETTINGS.groqModel;
-      }
-      if (!merged.paddleUrl && baked.paddleUrl) merged.paddleUrl = baked.paddleUrl;
-      return merged;
-    } catch (_) {
-      return Object.assign({}, DEFAULT_SETTINGS, baked);
-    }
+    const base = cloneDefaults();
+    let parsed = {};
+    try { parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}; } catch (_) {}
+
+    const aiProvider = PROVIDERS[parsed.aiProvider] ? parsed.aiProvider : (PROVIDERS[baked.aiProvider] ? baked.aiProvider : base.aiProvider);
+    const paddleUrl = (parsed.paddleUrl || baked.paddleUrl || base.paddleUrl).replace(/\/$/, '');
+    const providers = {};
+
+    Object.keys(PROVIDERS).forEach(pid => {
+      const defP = base.providers[pid];
+      const bakedP = (baked.providers && baked.providers[pid]) || {};
+      const savedP = (parsed.providers && parsed.providers[pid]) || {};
+
+      // Backwards compatibility with legacy flat groqApiKey / groqModel fields
+      const legacyKey = pid === 'groq' ? (parsed.groqApiKey || baked.groqApiKey || '') : '';
+      const legacyModel = pid === 'groq' ? (parsed.groqModel || baked.groqModel || '') : '';
+
+      let model = savedP.model || legacyModel || bakedP.model || defP.model;
+      if (pid === 'groq' && DEPRECATED_GROQ_MODELS.has(model)) model = defP.model;
+
+      providers[pid] = {
+        apiKey: savedP.apiKey || legacyKey || bakedP.apiKey || '',
+        model,
+        endpoint: savedP.endpoint || bakedP.endpoint || ''
+      };
+    });
+
+    return { aiProvider, paddleUrl, autoAddNewStock: parsed.autoAddNewStock !== false, autoSyncStockQty: parsed.autoSyncStockQty !== false, providers };
   }
 
   function saveSettings(partial) {
-    const next = Object.assign(loadSettings(), partial || {});
+    const cur = loadSettings();
+    const next = Object.assign({}, cur, partial || {});
+    if (partial && partial.providers) {
+      next.providers = Object.assign({}, cur.providers);
+      Object.keys(partial.providers).forEach(pid => {
+        next.providers[pid] = Object.assign({}, cur.providers[pid] || {}, partial.providers[pid] || {});
+      });
+    }
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
     syncSettingsInputs();
     return next;
   }
 
+  function populateProviderFields(providerId, settingsObj) {
+    const pid = PROVIDERS[providerId] ? providerId : 'groq';
+    const meta = PROVIDERS[pid];
+    const s = settingsObj || loadSettings();
+    const pCfg = (s.providers && s.providers[pid]) || { apiKey: '', model: meta.defaultModel, endpoint: '' };
+
+    const provEl = document.getElementById('cfg_ai_provider');
+    const keyEl = document.getElementById('cfg_ai_api_key');
+    const keyLbl = document.getElementById('cfg_ai_key_label');
+    const modEl = document.getElementById('cfg_ai_model');
+    const modGrp = document.getElementById('cfg_ai_model_group');
+    const epGrp = document.getElementById('cfg_ai_endpoint_group');
+    const epEl = document.getElementById('cfg_ai_endpoint');
+    const listEl = document.getElementById('ai-model-options');
+
+    if (provEl) provEl.value = pid;
+    if (keyLbl) keyLbl.textContent = meta.keyLabel;
+    if (keyEl) {
+      keyEl.placeholder = meta.keyPlaceholder;
+      keyEl.value = pCfg.apiKey || '';
+    }
+    if (modGrp) modGrp.style.display = meta.needsEndpoint ? 'none' : '';
+    if (modEl) {
+      modEl.placeholder = meta.defaultModel;
+      modEl.value = pCfg.model || meta.defaultModel;
+    }
+    if (epGrp) epGrp.style.display = meta.needsEndpoint ? '' : 'none';
+    if (epEl) epEl.value = pCfg.endpoint || '';
+    if (listEl) {
+      listEl.innerHTML = meta.models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+    }
+  }
+
   function syncSettingsInputs() {
     const s = loadSettings();
-    const keyEl = document.getElementById('cfg_groq_api_key');
-    const modEl = document.getElementById('cfg_groq_model');
     const urlEl = document.getElementById('cfg_paddle_url');
-    const inlineKey = document.getElementById('scan_groq_api_key');
-    const inlineMod = document.getElementById('scan_groq_model');
-    if (keyEl) keyEl.value = s.groqApiKey || '';
-    if (modEl) modEl.value = s.groqModel || DEFAULT_SETTINGS.groqModel;
     if (urlEl) urlEl.value = s.paddleUrl || DEFAULT_SETTINGS.paddleUrl;
-    if (inlineKey) inlineKey.value = s.groqApiKey || '';
-    if (inlineMod) inlineMod.value = s.groqModel || DEFAULT_SETTINGS.groqModel;
+    populateProviderFields(s.aiProvider, s);
+  }
+
+  function onProviderSelectChange(providerId) {
+    populateProviderFields(providerId, loadSettings());
   }
 
   function parseEnvText(text) {
@@ -76,26 +182,42 @@
   }
 
   function applyEnvObject(envMap) {
-    const patch = {};
-    if (envMap.GROQ_API_KEY) patch.groqApiKey = envMap.GROQ_API_KEY;
-    if (envMap.GROQ_MODEL) patch.groqModel = envMap.GROQ_MODEL;
-    if (envMap.PADDLE_OCR_URL) patch.paddleUrl = envMap.PADDLE_OCR_URL.replace(/\/$/, '');
-    if (Object.keys(patch).length) saveSettings(patch);
-    return patch;
+    const patch = { providers: {} };
+    const appliedKeys = [];
+    if (envMap.AI_PROVIDER && PROVIDERS[envMap.AI_PROVIDER.toLowerCase()]) {
+      patch.aiProvider = envMap.AI_PROVIDER.toLowerCase();
+      appliedKeys.push('AI_PROVIDER');
+    }
+    if (envMap.PADDLE_OCR_URL) {
+      patch.paddleUrl = envMap.PADDLE_OCR_URL.replace(/\/$/, '');
+      appliedKeys.push('PADDLE_OCR_URL');
+    }
+    const mapProviderEnv = (pid, keyVar, modelVar, epVar) => {
+      const p = {};
+      if (envMap[keyVar]) { p.apiKey = envMap[keyVar]; appliedKeys.push(keyVar); }
+      if (envMap[modelVar]) { p.model = envMap[modelVar]; appliedKeys.push(modelVar); }
+      if (epVar && envMap[epVar]) { p.endpoint = envMap[epVar]; appliedKeys.push(epVar); }
+      if (Object.keys(p).length) patch.providers[pid] = p;
+    };
+    mapProviderEnv('groq', 'GROQ_API_KEY', 'GROQ_MODEL');
+    mapProviderEnv('gemini', 'GEMINI_API_KEY', 'GEMINI_MODEL');
+    mapProviderEnv('openai', 'OPENAI_API_KEY', 'OPENAI_MODEL');
+    mapProviderEnv('claude', 'CLAUDE_API_KEY', 'CLAUDE_MODEL');
+    mapProviderEnv('documentai', 'DOCUMENT_AI_TOKEN', null, 'DOCUMENT_AI_ENDPOINT');
+
+    if (appliedKeys.length) saveSettings(patch);
+    return appliedKeys;
   }
 
   async function importEnvFile(file) {
     if (!file) return;
     const text = await file.text();
-    const parsed = parseEnvText(text);
-    const applied = applyEnvObject(parsed);
-    const keys = Object.keys(applied);
-    if (!keys.length) {
-      setStatus('No GROQ_API_KEY, GROQ_MODEL, or PADDLE_OCR_URL found in that .env file.', false, true);
+    const applied = applyEnvObject(parseEnvText(text));
+    if (!applied.length) {
+      alert('No supported AI/OCR keys found in that .env file.');
       return;
     }
-    setStatus('Loaded .env settings: ' + keys.join(', '), false, false);
-    if (typeof showToast === 'function') showToast('Loaded .env (' + keys.join(', ') + ')');
+    if (typeof showToast === 'function') showToast('Loaded .env (' + applied.join(', ') + ')');
   }
 
   async function tryLoadLocalServerEnv() {
@@ -105,21 +227,19 @@
       if (!res.ok) return;
       const data = await res.json();
       const s = loadSettings();
-      const patch = {};
-      if (data.GROQ_API_KEY && !s.groqApiKey) patch.groqApiKey = data.GROQ_API_KEY;
-      if (data.GROQ_MODEL && s.groqModel === DEFAULT_SETTINGS.groqModel) patch.groqModel = data.GROQ_MODEL;
-      if (data.PADDLE_OCR_URL && s.paddleUrl === DEFAULT_SETTINGS.paddleUrl) patch.paddleUrl = data.PADDLE_OCR_URL;
-      if (Object.keys(patch).length) saveSettings(patch);
+      const patch = { providers: {} };
+      if (data.AI_PROVIDER && PROVIDERS[data.AI_PROVIDER.toLowerCase()] && !localStorage.getItem(SETTINGS_KEY)) {
+        patch.aiProvider = data.AI_PROVIDER.toLowerCase();
+      }
+      if (data.GROQ_API_KEY && !s.providers.groq.apiKey) patch.providers.groq = { apiKey: data.GROQ_API_KEY, model: data.GROQ_MODEL || s.providers.groq.model };
+      if (data.GEMINI_API_KEY && !s.providers.gemini.apiKey) patch.providers.gemini = { apiKey: data.GEMINI_API_KEY, model: data.GEMINI_MODEL || s.providers.gemini.model };
+      if (data.OPENAI_API_KEY && !s.providers.openai.apiKey) patch.providers.openai = { apiKey: data.OPENAI_API_KEY, model: data.OPENAI_MODEL || s.providers.openai.model };
+      if (data.CLAUDE_API_KEY && !s.providers.claude.apiKey) patch.providers.claude = { apiKey: data.CLAUDE_API_KEY, model: data.CLAUDE_MODEL || s.providers.claude.model };
+      if ((data.DOCUMENT_AI_TOKEN || data.DOCUMENT_AI_ENDPOINT) && !s.providers.documentai.endpoint) {
+        patch.providers.documentai = { apiKey: data.DOCUMENT_AI_TOKEN || '', endpoint: data.DOCUMENT_AI_ENDPOINT || '' };
+      }
+      if (Object.keys(patch.providers).length || patch.aiProvider) saveSettings(patch);
     } catch (_) {}
-  }
-
-  function saveInlineGroqInputs() {
-    const inlineKeyEl = document.getElementById('scan_groq_api_key');
-    const inlineModEl = document.getElementById('scan_groq_model');
-    const patch = {};
-    if (inlineKeyEl) patch.groqApiKey = inlineKeyEl.value.trim();
-    if (inlineModEl && inlineModEl.value.trim()) patch.groqModel = inlineModEl.value.trim();
-    return saveSettings(patch);
   }
 
   function toggleKeyVisibility(inputId, btn) {
@@ -131,15 +251,26 @@
   }
 
   function saveOcrSettingsFromForm() {
-    const keyEl = document.getElementById('cfg_groq_api_key');
-    const modEl = document.getElementById('cfg_groq_model');
+    const provEl = document.getElementById('cfg_ai_provider');
+    const keyEl = document.getElementById('cfg_ai_api_key');
+    const modEl = document.getElementById('cfg_ai_model');
+    const epEl = document.getElementById('cfg_ai_endpoint');
     const urlEl = document.getElementById('cfg_paddle_url');
+    const pid = (provEl && PROVIDERS[provEl.value]) ? provEl.value : 'groq';
+    const meta = PROVIDERS[pid];
+
     saveSettings({
-      groqApiKey: keyEl ? keyEl.value.trim() : '',
-      groqModel: (modEl && modEl.value.trim()) || DEFAULT_SETTINGS.groqModel,
-      paddleUrl: ((urlEl && urlEl.value.trim()) || DEFAULT_SETTINGS.paddleUrl).replace(/\/$/, '')
+      aiProvider: pid,
+      paddleUrl: ((urlEl && urlEl.value.trim()) || DEFAULT_SETTINGS.paddleUrl).replace(/\/$/, ''),
+      providers: {
+        [pid]: {
+          apiKey: keyEl ? keyEl.value.trim() : '',
+          model: (modEl && modEl.value.trim()) || meta.defaultModel,
+          endpoint: epEl ? epEl.value.trim() : ''
+        }
+      }
     });
-    if (typeof showToast === 'function') showToast('Invoice Scanner settings saved');
+    if (typeof showToast === 'function') showToast(`${meta.label} settings saved`);
     checkPaddleHealth();
   }
 
@@ -525,9 +656,9 @@
     return '';
   }
 
-  async function callGroqOnImages(dataUrls, settings) {
+  function buildAiExtractionPrompt() {
     const hint = getCompanyHint();
-    const prompt = [
+    return [
       'Extract all structured invoice details from the attached invoice image(s) into strict JSON.',
       `My own business is: name="${hint.name}", gstin="${hint.gstin}".`,
       'Classify "invoiceType" as "sale" if my business is the Seller/Billed By (or if unclear), and "purchase" if my business is the Buyer/Billed To.',
@@ -545,34 +676,38 @@
       '}',
       'Do not invent values that are not on the invoice. Use numbers for qty, rate, amount, totals.'
     ].join('\n');
+  }
 
-    const content = [{ type: 'text', text: prompt }];
-    dataUrls.slice(0, 3).forEach(url => {
-      content.push({ type: 'image_url', image_url: { url } });
-    });
+  function parseAiJsonResponse(text) {
+    const raw = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    const slice = (start >= 0 && end > start) ? raw.slice(start, end + 1) : raw;
+    return JSON.parse(slice);
+  }
 
-    const model = settings.groqModel || DEFAULT_SETTINGS.groqModel;
+  function splitDataUrl(dataUrl) {
+    const m = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
+    return m ? { mimeType: m[1], base64: m[2] } : { mimeType: 'image/jpeg', base64: String(dataUrl || '') };
+  }
+
+  async function callGroq(dataUrls, pCfg) {
+    const model = pCfg.model || PROVIDERS.groq.defaultModel;
+    const content = [{ type: 'text', text: buildAiExtractionPrompt() }];
+    dataUrls.slice(0, 3).forEach(url => content.push({ type: 'image_url', image_url: { url } }));
     const messages = [{ role: 'user', content }];
-    let resp;
 
-    if (settings.groqApiKey) {
+    let resp;
+    if (pCfg.apiKey) {
       resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + settings.groqApiKey
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.1,
-          response_format: { type: 'json_object' },
-          messages
-        })
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + pCfg.apiKey },
+        body: JSON.stringify({ model, temperature: 0.1, response_format: { type: 'json_object' }, messages })
       });
     } else {
       const proxyUrl = getWorkerProxyUrl();
       if (!proxyUrl || !window.LicenseGate || typeof window.LicenseGate.getDeviceId !== 'function') {
-        throw new Error('Groq API key is missing.');
+        throw new Error('Groq API key is missing. Add it in Settings → Invoice Scanner & AI Settings.');
       }
       const deviceId = await window.LicenseGate.getDeviceId();
       resp = await fetch(proxyUrl, {
@@ -581,14 +716,140 @@
         body: JSON.stringify({ deviceId, model, messages })
       });
     }
-
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error((json.error && (json.error.message || json.error)) || `Groq API error (${resp.status})`);
-    }
+    if (!resp.ok) throw new Error((json.error && (json.error.message || json.error)) || `Groq API error (${resp.status})`);
     const text = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
     if (!text) throw new Error('Groq returned an empty response.');
-    return JSON.parse(text);
+    return parseAiJsonResponse(text);
+  }
+
+  async function callOpenAI(dataUrls, pCfg) {
+    const model = pCfg.model || PROVIDERS.openai.defaultModel;
+    const content = [{ type: 'text', text: buildAiExtractionPrompt() }];
+    dataUrls.slice(0, 5).forEach(url => content.push({ type: 'image_url', image_url: { url } }));
+    const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + pCfg.apiKey },
+      body: JSON.stringify({ model, temperature: 0.1, response_format: { type: 'json_object' }, messages: [{ role: 'user', content }] })
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `OpenAI API error (${resp.status})`);
+    const text = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+    if (!text) throw new Error('ChatGPT returned an empty response.');
+    return parseAiJsonResponse(text);
+  }
+
+  async function callGemini(dataUrls, pCfg) {
+    const model = pCfg.model || PROVIDERS.gemini.defaultModel;
+    const parts = [{ text: buildAiExtractionPrompt() }];
+    dataUrls.slice(0, 5).forEach(url => {
+      const { mimeType, base64 } = splitDataUrl(url);
+      parts.push({ inline_data: { mime_type: mimeType, data: base64 } });
+    });
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(pCfg.apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.1, responseMimeType: 'application/json' } })
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `Gemini API error (${resp.status})`);
+    const text = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts && json.candidates[0].content.parts[0] && json.candidates[0].content.parts[0].text;
+    if (!text) throw new Error('Gemini returned an empty response.');
+    return parseAiJsonResponse(text);
+  }
+
+  async function callClaude(dataUrls, pCfg) {
+    const model = pCfg.model || PROVIDERS.claude.defaultModel;
+    const content = [];
+    dataUrls.slice(0, 5).forEach(url => {
+      const { mimeType, base64 } = splitDataUrl(url);
+      content.push({ type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } });
+    });
+    content.push({ type: 'text', text: buildAiExtractionPrompt() });
+
+    const resp = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': pCfg.apiKey,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true'
+      },
+      body: JSON.stringify({ model, max_tokens: 2048, temperature: 0.1, messages: [{ role: 'user', content }] })
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `Claude API error (${resp.status})`);
+    const textBlock = Array.isArray(json.content) ? json.content.find(b => b.type === 'text') : null;
+    if (!textBlock || !textBlock.text) throw new Error('Claude returned an empty response.');
+    return parseAiJsonResponse(textBlock.text);
+  }
+
+  async function callDocumentAi(dataUrls, pCfg) {
+    const endpoint = (pCfg.endpoint || '').trim();
+    if (!endpoint) throw new Error('Document AI Processor URL is missing. Add it in Settings.');
+    const { mimeType, base64 } = splitDataUrl(dataUrls[0]);
+    const token = (pCfg.apiKey || '').trim();
+    const isBearer = token && !/^AIza/i.test(token);
+    const url = (!isBearer && token && !endpoint.includes('key=')) ? `${endpoint}${endpoint.includes('?') ? '&' : '?'}key=${encodeURIComponent(token)}` : endpoint;
+    const headers = { 'Content-Type': 'application/json' };
+    if (isBearer) headers.Authorization = 'Bearer ' + token;
+
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ rawDocument: { content: base64, mimeType } })
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `Document AI error (${resp.status})`);
+    const doc = json.document || {};
+    const fallback = parseInvoiceFromText(doc.text || '');
+    const entities = Array.isArray(doc.entities) ? doc.entities : [];
+    const getEnt = (type) => {
+      const e = entities.find(x => x.type === type);
+      return e ? ((e.normalizedValue && e.normalizedValue.text) || e.mentionText || '') : '';
+    };
+    const getNumEnt = (type) => {
+      const e = entities.find(x => x.type === type);
+      if (!e) return 0;
+      const v = e.normalizedValue && e.normalizedValue.moneyValue;
+      if (v) return (Number(v.units) || 0) + ((Number(v.nanos) || 0) / 1e9);
+      return parseFloat(String(e.mentionText || '').replace(/[^0-9.-]/g, '')) || 0;
+    };
+
+    const docItems = entities.filter(x => x.type === 'line_item').map(li => {
+      const props = Array.isArray(li.properties) ? li.properties : [];
+      const prop = (t) => { const p = props.find(x => x.type === t); return p ? p.mentionText || '' : ''; };
+      const propNum = (t) => parseFloat(String(prop(t)).replace(/[^0-9.-]/g, '')) || 0;
+      const qty = propNum('line_item/quantity') || 1;
+      const rate = propNum('line_item/unit_price') || 0;
+      const amount = propNum('line_item/amount') || (qty * rate);
+      return { desc: prop('line_item/description') || li.mentionText || '', qty, rate, per: normalizeUnitName(prop('line_item/unit') || li.mentionText || ''), amount };
+    }).filter(i => i.desc || i.amount > 0);
+
+    return Object.assign({}, fallback, {
+      sellerName: getEnt('supplier_name') || fallback.sellerName,
+      sellerGstin: getEnt('supplier_tax_id') || fallback.sellerGstin,
+      partyName: getEnt('receiver_name') || fallback.partyName,
+      partyGstin: getEnt('receiver_tax_id') || fallback.partyGstin,
+      partyAddress: getEnt('receiver_address') || fallback.partyAddress,
+      invoiceNo: getEnt('invoice_id') || fallback.invoiceNo,
+      date: getEnt('invoice_date') || fallback.date,
+      subTotal: getNumEnt('net_amount') || fallback.subTotal,
+      grandTotal: getNumEnt('total_amount') || fallback.grandTotal,
+      items: docItems.length ? docItems : fallback.items,
+      rawText: doc.text || fallback.rawText
+    });
+  }
+
+  async function callSelectedAiProvider(dataUrls, settings) {
+    const pid = PROVIDERS[settings.aiProvider] ? settings.aiProvider : 'groq';
+    const pCfg = (settings.providers && settings.providers[pid]) || {};
+    if (pid === 'groq') return callGroq(dataUrls, pCfg);
+    if (pid === 'gemini') return callGemini(dataUrls, pCfg);
+    if (pid === 'openai') return callOpenAI(dataUrls, pCfg);
+    if (pid === 'claude') return callClaude(dataUrls, pCfg);
+    if (pid === 'documentai') return callDocumentAi(dataUrls, pCfg);
+    throw new Error('Unsupported AI provider: ' + pid);
   }
 
   // Resilient invoice text parser for browser OCR & noisy invoice layouts
@@ -872,12 +1133,24 @@
     const settings = loadSettings();
 
     if (mode === 'api') {
-      const updated = saveInlineGroqInputs();
-      Object.assign(settings, updated);
-      if (!settings.groqApiKey && !getWorkerProxyUrl()) {
-        const inlineKeyEl = document.getElementById('scan_groq_api_key');
-        if (inlineKeyEl) inlineKeyEl.focus();
-        setStatus('Enter your Groq API key (or load a .env file) to scan with Groq Vision API.', false, true);
+      const pid = PROVIDERS[settings.aiProvider] ? settings.aiProvider : 'groq';
+      const meta = PROVIDERS[pid];
+      const pCfg = (settings.providers && settings.providers[pid]) || {};
+      const hasGroqProxy = pid === 'groq' && !!getWorkerProxyUrl();
+      const missingKey = !pCfg.apiKey && !hasGroqProxy;
+      const missingEndpoint = meta.needsEndpoint && !pCfg.endpoint;
+      if (missingKey || missingEndpoint) {
+        const banner = document.getElementById('scan-status-banner');
+        setStatus(`${meta.label} is not configured yet. Configure your AI provider and API key in Settings.`, false, true);
+        if (banner && typeof switchView === 'function') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-secondary btn-sm';
+          btn.style.marginLeft = '10px';
+          btn.textContent = 'Open Settings';
+          btn.onclick = () => switchView('settings');
+          banner.appendChild(btn);
+        }
         return;
       }
     }
@@ -887,26 +1160,28 @@
 
     try {
       if (mode === 'api') {
-        lastEngineUsed = 'Groq Vision API';
-        setStatus(`Scanning ${queuedFiles.length} document(s) via Groq Vision (${settings.groqModel})...`, true, false);
+        const pid = PROVIDERS[settings.aiProvider] ? settings.aiProvider : 'groq';
+        const meta = PROVIDERS[pid];
+        lastEngineUsed = meta.label;
+        setStatus(`Scanning ${queuedFiles.length} document(s) via ${meta.label}...`, true, false);
         if (combine) {
           const allUrls = [];
           for (const q of queuedFiles) {
             const urls = await fileToPageDataUrls(q);
             allUrls.push(...urls);
           }
-          const raw = await callGroqOnImages(allUrls, settings);
+          const raw = await callSelectedAiProvider(allUrls, settings);
           scannedInvoices.push(normalizeParsedInvoice(raw, queuedFiles.map(f => f.name)));
         } else {
           for (let i = 0; i < queuedFiles.length; i++) {
             const q = queuedFiles[i];
-            setStatus(`Scanning (${i + 1}/${queuedFiles.length}): ${q.name} via Groq Vision...`, true, false);
+            setStatus(`Scanning (${i + 1}/${queuedFiles.length}): ${q.name} via ${meta.label}...`, true, false);
             const urls = await fileToPageDataUrls(q);
-            const raw = await callGroqOnImages(urls, settings);
+            const raw = await callSelectedAiProvider(urls, settings);
             scannedInvoices.push(normalizeParsedInvoice(raw, [q.name]));
           }
         }
-        setStatus(`Scanned ${scannedInvoices.length} invoice(s) via Groq Vision. Review and apply below.`, false, false);
+        setStatus(`Scanned ${scannedInvoices.length} invoice(s) via ${meta.label}. Review and approve or cancel below.`, false, false);
       } else {
         // Local PaddleOCR mode
         const serverOnline = await checkPaddleHealth();
@@ -1533,10 +1808,10 @@
     saveAllScanned,
     cancelAllScanned,
     saveOcrSettingsFromForm,
+    onProviderSelectChange,
     syncSettingsInputs,
     checkPaddleHealth,
     importEnvFile,
-    saveInlineGroqInputs,
     toggleKeyVisibility
   };
 })();

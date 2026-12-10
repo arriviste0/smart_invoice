@@ -28,7 +28,14 @@ function readLocalEnv() {
     if (eq <= 0) continue;
     const k = line.slice(0, eq).trim().toUpperCase();
     const v = line.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
-    if (['GROQ_API_KEY', 'GROQ_MODEL', 'PADDLE_OCR_URL'].includes(k) && v) out[k] = v;
+    const allowed = new Set([
+      'AI_PROVIDER', 'GROQ_API_KEY', 'GROQ_MODEL',
+      'GEMINI_API_KEY', 'GEMINI_MODEL',
+      'OPENAI_API_KEY', 'OPENAI_MODEL',
+      'CLAUDE_API_KEY', 'CLAUDE_MODEL',
+      'DOCUMENT_AI_ENDPOINT', 'DOCUMENT_AI_TOKEN', 'PADDLE_OCR_URL'
+    ]);
+    if (allowed.has(k) && v) out[k] = v;
   }
   return out;
 }
