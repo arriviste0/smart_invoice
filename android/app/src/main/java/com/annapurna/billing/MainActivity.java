@@ -108,7 +108,22 @@ public class MainActivity extends Activity {
                         intent.setType("application/json");
                     } else {
                         intent.setType("*/*");
-                        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "application/pdf", "application/json", "text/plain"});
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                                "image/*",
+                                "application/pdf",
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                "application/vnd.ms-excel",
+                                "application/vnd.oasis.opendocument.spreadsheet",
+                                "text/csv",
+                                "text/comma-separated-values",
+                                "application/csv",
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                "application/msword",
+                                "application/json",
+                                "text/plain",
+                                "text/xml",
+                                "application/xml"
+                        });
                     }
                     if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
                         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);

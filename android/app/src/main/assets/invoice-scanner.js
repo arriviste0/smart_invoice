@@ -492,19 +492,43 @@
     return false;
   }
 
+  function getFileBadgeMeta(file) {
+    const name = String((file && file.name) || '').toLowerCase();
+    const mime = String((file && file.type) || '').toLowerCase();
+    if (mime === 'application/pdf' || /\.pdf$/i.test(name)) return { kind: 'pdf', badge: 'PDF', bg: '#fee2e2', color: '#b91c1c' };
+    if (/\.(xlsx|xls|xlsm|xlsb|ods)$/i.test(name) || /spreadsheet|excel/i.test(mime)) return { kind: 'spreadsheet', badge: 'XLSX', bg: '#dcfce7', color: '#15803d' };
+    if (/\.(csv|tsv)$/i.test(name) || /csv|tab-separated/i.test(mime)) return { kind: 'spreadsheet', badge: 'CSV', bg: '#dcfce7', color: '#166534' };
+    if (/\.(docx|doc)$/i.test(name) || /wordprocessingml|msword/i.test(mime)) return { kind: 'docx', badge: 'DOC', bg: '#dbeafe', color: '#1d4ed8' };
+    if (/\.(txt|json|xml|html|htm|md)$/i.test(name) || mime.startsWith('text/') || mime === 'application/json') return { kind: 'text', badge: 'TXT', bg: '#f1f5f9', color: '#334155' };
+    return { kind: 'image', badge: 'IMG', bg: '#e0e7ff', color: '#3730a3' };
+  }
+
+  function renderQueueThumb(f, sizePx) {
+    if (f.previewUrl) {
+      return `<img src="${f.previewUrl}" alt="" style="width:${sizePx}px;height:${sizePx}px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;flex-shrink:0;">`;
+    }
+    const bg = f.badgeBg || '#fee2e2';
+    const col = f.badgeColor || '#b91c1c';
+    return `<div style="width:${sizePx}px;height:${sizePx}px;border-radius:6px;background:${bg};color:${col};display:flex;align-items:center;justify-content:center;font-weight:800;font-size:0.68rem;flex-shrink:0;">${esc(f.badge || 'DOC')}</div>`;
+  }
+
   function addFiles(fileList) {
     const incoming = Array.from(fileList || []).filter(Boolean);
     if (!incoming.length) return;
     incoming.forEach(file => {
       const id = 'doc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      const meta = getFileBadgeMeta(file);
       const item = {
         id,
         file,
         name: file.name || ('scan_' + queuedFiles.length + '.jpg'),
-        mimeType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
-        isPdf,
-        previewUrl: isPdf ? '' : URL.createObjectURL(file)
+        mimeType: file.type || (meta.kind === 'pdf' ? 'application/pdf' : 'application/octet-stream'),
+        kind: meta.kind,
+        isPdf: meta.kind === 'pdf',
+        badge: meta.badge,
+        badgeBg: meta.bg,
+        badgeColor: meta.color,
+        previewUrl: meta.kind === 'image' ? URL.createObjectURL(file) : ''
       };
       queuedFiles.push(item);
     });
@@ -542,13 +566,10 @@
 
     queueEl.innerHTML = queuedFiles.map(f => `
       <div style="display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;">
-        ${f.previewUrl
-          ? `<img src="${f.previewUrl}" alt="" style="width:42px;height:42px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;flex-shrink:0;">`
-          : `<div style="width:42px;height:42px;border-radius:6px;background:#fee2e2;color:#b91c1c;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:0.72rem;flex-shrink:0;">PDF</div>`
-        }
+        ${renderQueueThumb(f, 42)}
         <div style="flex:1;min-width:0;">
           <div style="font-size:0.84rem;font-weight:700;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(f.name)}</div>
-          <div style="font-size:0.72rem;color:#64748b;">${(f.file.size / 1024).toFixed(1)} KB</div>
+          <div style="font-size:0.72rem;color:#64748b;">${esc(f.badge || 'DOC')} • ${(f.file.size / 1024).toFixed(1)} KB</div>
         </div>
         <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px;font-size:0.75rem;" onclick="InvoiceScanner.removeQueuedFile('${f.id}')">Remove</button>
       </div>
@@ -710,16 +731,103 @@
     });
   }
 
-  async function fileToPageDataUrls(queuedItem) {
-    if (!queuedItem.isPdf) {
-      return [await imageFileToDataUrl(queuedItem.file)];
+  async function extractSpreadsheetText(file) {
+    if (window.XLSX && typeof window.XLSX.read === 'function') {
+      try {
+        const buf = await file.arrayBuffer();
+        const wb = window.XLSX.read(buf, { type: 'array' });
+        const parts = [];
+        (wb.SheetNames || []).forEach(sheetName => {
+          const ws = wb.Sheets[sheetName];
+          const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+          const cleanRows = rows
+            .map(r => (Array.isArray(r) ? r.map(c => String(c == null ? '' : c).replace(/\s+/g, ' ').trim()) : []))
+            .filter(r => r.some(c => c !== ''))
+            .map(r => r.join('  |  '));
+          if (cleanRows.length) parts.push(`[Sheet: ${sheetName}]\n` + cleanRows.join('\n'));
+        });
+        if (parts.length) return parts.join('\n\n');
+      } catch (_) {}
     }
+    return await file.text();
+  }
+
+  async function extractDocxText(file) {
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const view = new DataView(buf.buffer);
+      let off = 0;
+      const td = new TextDecoder('utf-8', { fatal: false });
+      while (off + 30 < buf.length) {
+        if (view.getUint32(off, true) !== 0x04034b50) { off++; continue; }
+        const method = view.getUint16(off + 8, true);
+        const compSize = view.getUint32(off + 18, true);
+        const nameLen = view.getUint16(off + 26, true);
+        const extraLen = view.getUint16(off + 28, true);
+        const name = td.decode(buf.slice(off + 30, off + 30 + nameLen));
+        const dataStart = off + 30 + nameLen + extraLen;
+        const dataEnd = compSize > 0 ? dataStart + compSize : dataStart;
+        if (name === 'word/document.xml' && dataEnd <= buf.length && dataEnd > dataStart) {
+          let xmlBytes = buf.slice(dataStart, dataEnd);
+          if (method === 8 && typeof DecompressionStream !== 'undefined') {
+            const ds = new DecompressionStream('deflate-raw');
+            const writer = ds.writable.getWriter();
+            writer.write(xmlBytes);
+            writer.close();
+            xmlBytes = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+          }
+          const xml = td.decode(xmlBytes);
+          return xml
+            .replace(/<\/w:tc>/gi, '  |  ')
+            .replace(/<\/w:(?:p|tr)>/gi, '\n')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+            .replace(/[ \t]{2,}/g, '  ')
+            .replace(/\n\s*\n+/g, '\n')
+            .trim();
+        }
+        off = Math.max(off + 4, dataEnd);
+      }
+    } catch (_) {}
+    // Readable ASCII/UTF-8 fallback for plain/legacy Word documents
+    try {
+      const raw = await file.text();
+      return raw.replace(/<[^>]+>/g, ' ').replace(/[^\x20-\x7E\r\n\u00A0-\u024F\u0900-\u097F]+/g, ' ').replace(/[ \t]{3,}/g, '\n').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  async function extractDocumentInputs(queuedItem) {
+    const kind = queuedItem.kind || getFileBadgeMeta(queuedItem.file).kind;
+    if (kind === 'spreadsheet') {
+      return { dataUrls: [], textContent: await extractSpreadsheetText(queuedItem.file) };
+    }
+    if (kind === 'docx') {
+      return { dataUrls: [], textContent: await extractDocxText(queuedItem.file) };
+    }
+    if (kind === 'text') {
+      const raw = await queuedItem.file.text();
+      const cleaned = /\.html?$/i.test(queuedItem.name) ? raw.replace(/<[^>]+>/g, ' ').replace(/\s{2,}/g, '\n') : raw;
+      return { dataUrls: [], textContent: cleaned };
+    }
+    if (kind === 'image') {
+      return { dataUrls: [await imageFileToDataUrl(queuedItem.file)], textContent: '' };
+    }
+
+    // PDF: extract both embedded text (if digital) and rendered page images (for scanned PDFs)
     const pdfjs = await ensurePdfJs();
     const buf = await queuedItem.file.arrayBuffer();
     const pdf = await pdfjs.getDocument({ data: buf }).promise;
     const pages = [];
+    const textPages = [];
     for (let p = 1; p <= Math.min(pdf.numPages, 5); p++) {
       const page = await pdf.getPage(p);
+      try {
+        const tc = await page.getTextContent();
+        const pageStr = (tc.items || []).map(it => it.str || '').join(' ').trim();
+        if (pageStr) textPages.push(pageStr);
+      } catch (_) {}
       const viewport = page.getViewport({ scale: 2.0 });
       const canvas = document.createElement('canvas');
       canvas.width = viewport.width;
@@ -727,7 +835,12 @@
       await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
       pages.push(canvas.toDataURL('image/jpeg', 0.9));
     }
-    return pages;
+    return { dataUrls: pages, textContent: textPages.join('\n') };
+  }
+
+  async function fileToPageDataUrls(queuedItem) {
+    const res = await extractDocumentInputs(queuedItem);
+    return res.dataUrls;
   }
 
   function setStatus(text, isBusy = false, isError = false) {
@@ -851,9 +964,9 @@
   function buildAiExtractionPrompt() {
     const hint = getCompanyHint();
     return [
-      'Extract all structured invoice details from the attached invoice image(s) into strict JSON.',
+      'Extract all structured invoice/bill details from the attached document (image, PDF, Excel/CSV table, Word document, or text) into strict JSON.',
       `My own business is: name="${hint.name}", gstin="${hint.gstin}".`,
-      'Classify "invoiceType" as "purchase" ONLY if my business name or gstin clearly matches the Buyer/Billed To; otherwise ALWAYS classify "invoiceType" as "sale".',
+      'Classify "invoiceType" as "purchase" ONLY if my business name or gstin clearly matches the Buyer/Billed To (or the file clearly represents supplier/inward purchases); otherwise ALWAYS classify "invoiceType" as "sale".',
       'Return ONLY a JSON object with this exact shape:',
       '{',
       '  "invoiceType": "sale" | "purchase",',
@@ -866,7 +979,7 @@
       '  "paymentStatus": "Unpaid" | "Paid" | "Partial", "paidAmount": 0, "paymentMode": "Cash",',
       '  "items": [{ "desc": "", "hsn": "", "size1": "", "size2": "", "pcs": "", "qty": 1, "per": "sqfeet|sqmt|pcs|rft|cft", "rate": 0, "amount": 0 }]',
       '}',
-      'Do not invent values that are not on the invoice. Use numbers for qty, rate, amount, totals.'
+      'Do not invent values that are not in the document. Use numbers for qty, rate, amount, totals.'
     ].join('\n');
   }
 
@@ -883,9 +996,17 @@
     return m ? { mimeType: m[1], base64: m[2] } : { mimeType: 'image/jpeg', base64: String(dataUrl || '') };
   }
 
-  async function callGroq(dataUrls, pCfg, promptText) {
+  function normalizeAiPayload(docInput, basePrompt) {
+    const dataUrls = Array.isArray(docInput) ? docInput : (docInput && Array.isArray(docInput.dataUrls) ? docInput.dataUrls : []);
+    const extraText = (!Array.isArray(docInput) && docInput && docInput.textContent) ? String(docInput.textContent).trim() : '';
+    const text = (basePrompt || buildAiExtractionPrompt()) + (extraText ? '\n\nExtracted Document / Spreadsheet Content:\n' + extraText.slice(0, 28000) : '');
+    return { dataUrls, text, extraText };
+  }
+
+  async function callGroq(docInput, pCfg, promptText) {
     const model = pCfg.model || PROVIDERS.groq.defaultModel;
-    const content = [{ type: 'text', text: promptText || buildAiExtractionPrompt() }];
+    const { dataUrls, text } = normalizeAiPayload(docInput, promptText);
+    const content = [{ type: 'text', text }];
     dataUrls.slice(0, 3).forEach(url => content.push({ type: 'image_url', image_url: { url } }));
     const messages = [{ role: 'user', content }];
 
@@ -910,14 +1031,15 @@
     }
     const json = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error((json.error && (json.error.message || json.error)) || `Groq API error (${resp.status})`);
-    const text = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
-    if (!text) throw new Error('Groq returned an empty response.');
-    return parseAiJsonResponse(text);
+    const outText = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+    if (!outText) throw new Error('Groq returned an empty response.');
+    return parseAiJsonResponse(outText);
   }
 
-  async function callOpenAI(dataUrls, pCfg, promptText) {
+  async function callOpenAI(docInput, pCfg, promptText) {
     const model = pCfg.model || PROVIDERS.openai.defaultModel;
-    const content = [{ type: 'text', text: promptText || buildAiExtractionPrompt() }];
+    const { dataUrls, text } = normalizeAiPayload(docInput, promptText);
+    const content = [{ type: 'text', text }];
     dataUrls.slice(0, 5).forEach(url => content.push({ type: 'image_url', image_url: { url } }));
     const resp = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
@@ -926,14 +1048,15 @@
     });
     const json = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error((json.error && json.error.message) || `OpenAI API error (${resp.status})`);
-    const text = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
-    if (!text) throw new Error('ChatGPT returned an empty response.');
-    return parseAiJsonResponse(text);
+    const outText = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+    if (!outText) throw new Error('ChatGPT returned an empty response.');
+    return parseAiJsonResponse(outText);
   }
 
-  async function callGemini(dataUrls, pCfg, promptText) {
+  async function callGemini(docInput, pCfg, promptText) {
     const model = pCfg.model || PROVIDERS.gemini.defaultModel;
-    const parts = [{ text: promptText || buildAiExtractionPrompt() }];
+    const { dataUrls, text } = normalizeAiPayload(docInput, promptText);
+    const parts = [{ text }];
     dataUrls.slice(0, 5).forEach(url => {
       const { mimeType, base64 } = splitDataUrl(url);
       parts.push({ inline_data: { mime_type: mimeType, data: base64 } });
@@ -945,19 +1068,20 @@
     });
     const json = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error((json.error && json.error.message) || `Gemini API error (${resp.status})`);
-    const text = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts && json.candidates[0].content.parts[0] && json.candidates[0].content.parts[0].text;
-    if (!text) throw new Error('Gemini returned an empty response.');
-    return parseAiJsonResponse(text);
+    const outText = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts && json.candidates[0].content.parts[0] && json.candidates[0].content.parts[0].text;
+    if (!outText) throw new Error('Gemini returned an empty response.');
+    return parseAiJsonResponse(outText);
   }
 
-  async function callClaude(dataUrls, pCfg, promptText) {
+  async function callClaude(docInput, pCfg, promptText) {
     const model = pCfg.model || PROVIDERS.claude.defaultModel;
+    const { dataUrls, text } = normalizeAiPayload(docInput, promptText);
     const content = [];
     dataUrls.slice(0, 5).forEach(url => {
       const { mimeType, base64 } = splitDataUrl(url);
       content.push({ type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } });
     });
-    content.push({ type: 'text', text: promptText || buildAiExtractionPrompt() });
+    content.push({ type: 'text', text });
 
     const resp = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -976,7 +1100,11 @@
     return parseAiJsonResponse(textBlock.text);
   }
 
-  async function callDocumentAi(dataUrls, pCfg) {
+  async function callDocumentAi(docInput, pCfg) {
+    const { dataUrls, extraText } = normalizeAiPayload(docInput, '');
+    if (!dataUrls.length && extraText) {
+      return parseInvoiceFromText(extraText);
+    }
     const endpoint = (pCfg.endpoint || '').trim();
     if (!endpoint) throw new Error('Document AI Processor URL is missing. Add it in Settings.');
     const { mimeType, base64 } = splitDataUrl(dataUrls[0]);
@@ -1046,7 +1174,7 @@
 
   function buildStockExtractionPrompt() {
     return [
-      'Extract EVERY stock or material entry from this register book, handwritten stock notebook, or inventory list into strict JSON.',
+      'Extract EVERY stock or material entry from the attached stock register photo, PDF, Excel/CSV table, Word document, or list into strict JSON.',
       'Return ONLY a JSON object with this exact shape:',
       '{',
       '  "items": [',
@@ -1054,20 +1182,47 @@
       '  ]',
       '}',
       'Rules:',
-      '- Include every single line item visible in the image(s), even if handwritten or abbreviated.',
+      '- Include every single line item visible in the image or table, even if handwritten or abbreviated.',
       '- If dimensions like 8x4 or 6x3 are written, put numeric size1 and size2 and pcs count if shown; leave "" if not dimension-based.',
       '- Normalize "per" to one of: sqfeet, sqmt, pcs, rft, cft (default "pcs" if unit not written).',
       '- Use numeric values for qty (default 1 if missing) and rate (0 if price not written).',
-      '- Do not invent items not shown in the image.'
+      '- Do not invent items not shown in the document.'
     ].join('\n');
   }
 
   function parseStockFromText(text) {
+    const rawLines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(l => l.length >= 2 && !/^\[Sheet:/i.test(l));
+    // First handle structured pipe/CSV spreadsheet rows with known headers or multi-column cells
+    const pipeItems = [];
+    for (const ln of rawLines) {
+      if (/[|,\t]/.test(ln)) {
+        const sep = ln.includes('|') ? /\s*\|\s*/ : (ln.includes('\t') ? /\t+/ : /\s*,\s*/);
+        const cols = ln.split(sep).map(c => c.trim()).filter(Boolean);
+        if (cols.length >= 2 && !/^(?:s\.?\s*no|#|item|description|particulars|name|material)$/i.test(cols[0])) {
+          const textCols = cols.filter(c => !/^[\d.,₹$€£\s]+$/.test(c));
+          const numCols = cols.map(c => {
+            const cl = c.replace(/[₹$€£,\s]|Rs\.?/gi, '');
+            return /^-?\d+(?:\.\d+)?$/.test(cl) ? parseFloat(cl) : null;
+          }).filter(n => n !== null);
+          const desc = textCols[0] || '';
+          if (desc && !/^(?:total|sub\s*total|grand\s*total|header)$/i.test(desc)) {
+            const dimMatch = ln.match(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)/i);
+            const s1 = dimMatch ? dimMatch[1] : '';
+            const s2 = dimMatch ? dimMatch[2] : '';
+            const qty = numCols.length >= 1 ? (numCols[0] || 1) : (dimMatch ? toNum(s1) * toNum(s2) : 1);
+            const rate = numCols.length >= 2 ? numCols[1] : 0;
+            pipeItems.push({ desc, size1: s1, size2: s2, pcs: '', qty: qty > 0 ? qty : 1, per: normalizeUnitName(ln), rate });
+            continue;
+          }
+        }
+      }
+    }
+    if (pipeItems.length) return pipeItems;
+
     const parsed = parseInvoiceFromText(text);
     if (parsed.items && parsed.items.length) return parsed.items;
-    const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(l => l.length >= 2);
     const items = [];
-    lines.forEach(ln => {
+    rawLines.forEach(ln => {
       const m = ln.match(/^(?:\d+\s*[.)]\s*)?(.+?)\s+(\d+(?:\.\d+)?)\s*(?:[x×*]\s*(\d+(?:\.\d+)?))?\s*(pcs|pc|nos|sqfeet|sqft|sqmt|sqm|rft|cft)?(?:\s+[@rs₹]*\s*(\d+(?:\.\d+)?))?$/i);
       if (m) {
         const s1 = m[3] ? m[2] : '';
@@ -1124,11 +1279,11 @@
     if (!stockQueuedFiles.length) { qEl.innerHTML = ''; return; }
     qEl.innerHTML = stockQueuedFiles.map(f => `
       <div style="display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:6px 8px;">
-        ${f.previewUrl
-          ? `<img src="${f.previewUrl}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;flex-shrink:0;">`
-          : `<div style="width:36px;height:36px;border-radius:6px;background:#fee2e2;color:#b91c1c;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:0.7rem;flex-shrink:0;">PDF</div>`
-        }
-        <div style="flex:1;min-width:0;font-size:0.8rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(f.name)}</div>
+        ${renderQueueThumb(f, 36)}
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:0.8rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(f.name)}</div>
+          <div style="font-size:0.68rem;color:#64748b;">${esc(f.badge || 'DOC')}</div>
+        </div>
         <button type="button" class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:0.72rem;" onclick="InvoiceScanner.removeStockQueuedFile('${f.id}')">Remove</button>
       </div>
     `).join('');
@@ -1139,14 +1294,18 @@
     if (!incoming.length) return;
     incoming.forEach(file => {
       const id = 'stkdoc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      const meta = getFileBadgeMeta(file);
       stockQueuedFiles.push({
         id,
         file,
         name: file.name || ('stock_' + stockQueuedFiles.length + '.jpg'),
-        mimeType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
-        isPdf,
-        previewUrl: isPdf ? '' : URL.createObjectURL(file)
+        mimeType: file.type || (meta.kind === 'pdf' ? 'application/pdf' : 'application/octet-stream'),
+        kind: meta.kind,
+        isPdf: meta.kind === 'pdf',
+        badge: meta.badge,
+        badgeBg: meta.bg,
+        badgeColor: meta.color,
+        previewUrl: meta.kind === 'image' ? URL.createObjectURL(file) : ''
       });
     });
     renderStockQueue();
@@ -1231,15 +1390,15 @@
         const prompt = buildStockExtractionPrompt();
         for (let i = 0; i < stockQueuedFiles.length; i++) {
           const q = stockQueuedFiles[i];
-          setStockStatus(`Scanning stock page (${i + 1}/${stockQueuedFiles.length}): ${q.name} via ${meta.label}...`, true, false);
-          const urls = await fileToPageDataUrls(q);
-          const raw = await callSelectedAiProvider(urls, settings, prompt);
+          setStockStatus(`Scanning stock file (${i + 1}/${stockQueuedFiles.length}): ${q.name} via ${meta.label}...`, true, false);
+          const docInput = await extractDocumentInputs(q);
+          const raw = await callSelectedAiProvider(docInput, settings, prompt);
           extracted.push(...normalizeScannedStockItems(raw && raw.items));
         }
       } else {
         const serverOnline = await checkPaddleHealth();
         if (serverOnline) {
-          setStockStatus(`Scanning ${stockQueuedFiles.length} stock page(s) via Local PaddleOCR...`, true, false);
+          setStockStatus(`Scanning ${stockQueuedFiles.length} stock file(s) via Local PaddleOCR...`, true, false);
           const payloadFiles = [];
           for (const q of stockQueuedFiles) {
             payloadFiles.push({ name: q.name, mimeType: q.mimeType, dataBase64: await readFileAsBase64(q.file) });
@@ -1247,23 +1406,25 @@
           const resp = await fetch(settings.paddleUrl.replace(/\/$/, '') + '/ocr/parse', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ files: payloadFiles, companyHint: getCompanyHint(), combineAsSingle: false })
+            body: JSON.stringify({ files: payloadFiles, companyHint: getCompanyHint(), combineAsSingle: false, mode: 'stock' })
           });
           const data = await resp.json();
           if (!resp.ok) throw new Error(data.error || 'Local PaddleOCR failed');
           (data.results || []).forEach(r => extracted.push(...normalizeScannedStockItems((r.items && r.items.length) ? r.items : parseStockFromText(r.rawText || ''))));
         } else {
-          setStockStatus('Local PaddleOCR offline — running in-browser OCR on stock page(s)...', true, false);
-          const Tesseract = await ensureTesseract();
+          setStockStatus('Extracting stock items locally...', true, false);
           for (let i = 0; i < stockQueuedFiles.length; i++) {
             const q = stockQueuedFiles[i];
-            setStockStatus(`Browser OCR (${i + 1}/${stockQueuedFiles.length}): ${q.name}...`, true, false);
-            const urls = await fileToPageDataUrls(q);
-            let txt = '';
-            for (const u of urls) {
-              const prep = await enhanceImageForOcr(u);
-              const res = await Tesseract.recognize(prep, 'eng', { preserve_interword_spaces: '1' });
-              txt += '\n' + (res && res.data ? res.data.text : '');
+            const docInput = await extractDocumentInputs(q);
+            let txt = (docInput.textContent || '').trim();
+            if ((!txt || txt.length < 25) && docInput.dataUrls.length) {
+              setStockStatus(`Browser OCR (${i + 1}/${stockQueuedFiles.length}): ${q.name}...`, true, false);
+              const Tesseract = await ensureTesseract();
+              for (const u of docInput.dataUrls) {
+                const prep = await enhanceImageForOcr(u);
+                const res = await Tesseract.recognize(prep, 'eng', { preserve_interword_spaces: '1' });
+                txt += '\n' + (res && res.data ? res.data.text : '');
+              }
             }
             extracted.push(...normalizeScannedStockItems(parseStockFromText(txt)));
           }
@@ -1443,8 +1604,8 @@
       }
       if (skipLineRe.test(ln)) continue;
 
-      // Normalize pipes/multiple spaces and extract trailing numeric columns
-      const normalized = ln.replace(/[|]+/g, '  ').replace(/[×x](?=\s*\d)/gi, '  ').replace(/@(?=\s*\d)/g, '  ');
+      // Normalize pipes/tabs/CSV commas/multiple spaces and extract trailing numeric columns
+      let normalized = ln.replace(/[|,\t]+/g, '  ').replace(/[×x](?=\s*\d)/gi, '  ').replace(/@(?=\s*\d)/g, '  ');
       const parts = normalized.split(/\s+/).filter(Boolean);
       if (parts.length < 2) continue;
 
@@ -1614,18 +1775,20 @@
         setStatus(`Scanning ${queuedFiles.length} document(s) via ${meta.label}...`, true, false);
         if (combine) {
           const allUrls = [];
+          const allTexts = [];
           for (const q of queuedFiles) {
-            const urls = await fileToPageDataUrls(q);
-            allUrls.push(...urls);
+            const docInput = await extractDocumentInputs(q);
+            allUrls.push(...docInput.dataUrls);
+            if (docInput.textContent) allTexts.push(`--- ${q.name} ---\n${docInput.textContent}`);
           }
-          const raw = await callSelectedAiProvider(allUrls, settings);
+          const raw = await callSelectedAiProvider({ dataUrls: allUrls, textContent: allTexts.join('\n\n') }, settings);
           scannedInvoices.push(normalizeParsedInvoice(raw, queuedFiles.map(f => f.name)));
         } else {
           for (let i = 0; i < queuedFiles.length; i++) {
             const q = queuedFiles[i];
             setStatus(`Scanning (${i + 1}/${queuedFiles.length}): ${q.name} via ${meta.label}...`, true, false);
-            const urls = await fileToPageDataUrls(q);
-            const raw = await callSelectedAiProvider(urls, settings);
+            const docInput = await extractDocumentInputs(q);
+            const raw = await callSelectedAiProvider(docInput, settings);
             scannedInvoices.push(normalizeParsedInvoice(raw, [q.name]));
           }
         }
@@ -1650,7 +1813,8 @@
             body: JSON.stringify({
               files: payloadFiles,
               companyHint: getCompanyHint(),
-              combineAsSingle: combine
+              combineAsSingle: combine,
+              mode: 'invoice'
             })
           });
           const data = await resp.json();
@@ -1658,36 +1822,37 @@
           scannedInvoices = (data.results || []).map(r => normalizeParsedInvoice(r, r.sourceFiles));
           setStatus(`Scanned ${scannedInvoices.length} invoice(s) locally via PaddleOCR. Review and apply below.`, false, false);
         } else {
-          // Browser OCR fallback when Python PaddleOCR server isn't running
-          lastEngineUsed = 'Local Browser OCR (Fallback)';
-          setStatus('Local PaddleOCR server not running — initializing in-browser OCR fallback...', true, false);
-          const Tesseract = await ensureTesseract();
-          if (combine) {
-            let fullText = '';
-            for (const q of queuedFiles) {
-              const urls = await fileToPageDataUrls(q);
-              for (const u of urls) {
+          // Local document text/table extraction + Browser OCR fallback when Python PaddleOCR server isn't running
+          lastEngineUsed = 'Local Document & OCR Parser';
+          setStatus('Parsing uploaded document(s) locally...', true, false);
+          const extractLocalText = async (q, idxLabel) => {
+            const docInput = await extractDocumentInputs(q);
+            let txt = (docInput.textContent || '').trim();
+            if ((!txt || txt.length < 30) && docInput.dataUrls.length) {
+              setStatus(`Browser OCR (${idxLabel}): ${q.name}...`, true, false);
+              const Tesseract = await ensureTesseract();
+              for (const u of docInput.dataUrls) {
                 const prep = await enhanceImageForOcr(u);
                 const res = await Tesseract.recognize(prep, 'eng', { preserve_interword_spaces: '1' });
-                fullText += '\n' + (res && res.data ? res.data.text : '');
+                txt += '\n' + (res && res.data ? res.data.text : '');
               }
+            }
+            return txt;
+          };
+          if (combine) {
+            let fullText = '';
+            for (let i = 0; i < queuedFiles.length; i++) {
+              fullText += '\n' + await extractLocalText(queuedFiles[i], `${i + 1}/${queuedFiles.length}`);
             }
             scannedInvoices.push(normalizeParsedInvoice(parseInvoiceFromText(fullText), queuedFiles.map(f => f.name)));
           } else {
             for (let i = 0; i < queuedFiles.length; i++) {
               const q = queuedFiles[i];
-              setStatus(`Browser OCR (${i + 1}/${queuedFiles.length}): ${q.name}...`, true, false);
-              const urls = await fileToPageDataUrls(q);
-              let text = '';
-              for (const u of urls) {
-                const prep = await enhanceImageForOcr(u);
-                const res = await Tesseract.recognize(prep, 'eng', { preserve_interword_spaces: '1' });
-                text += '\n' + (res && res.data ? res.data.text : '');
-              }
+              const text = await extractLocalText(q, `${i + 1}/${queuedFiles.length}`);
               scannedInvoices.push(normalizeParsedInvoice(parseInvoiceFromText(text), [q.name]));
             }
           }
-          setStatus(`Scanned ${scannedInvoices.length} invoice(s) via browser OCR fallback. (Run scripts/Start-PaddleOCR.bat for higher PaddleOCR accuracy.)`, false, false);
+          setStatus(`Parsed ${scannedInvoices.length} invoice(s) locally. Review and apply below.`, false, false);
         }
       }
     } catch (err) {

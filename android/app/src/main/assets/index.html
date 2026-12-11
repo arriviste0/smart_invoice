@@ -2656,13 +2656,13 @@
         <div id="bill-upload-panel" style="display:none;margin-bottom:14px;">
           <div id="scan-drop-zone" style="border:2px dashed #94a3b8;border-radius:12px;padding:20px;text-align:center;background:#f8fafc;margin-bottom:12px;">
             <div id="scan-upload-panel-title" style="font-weight:800;font-size:0.98rem;color:#0f172a;margin-bottom:4px;">Upload or Scan Single / Multiple Bills</div>
-            <div id="scan-upload-panel-desc" style="font-size:0.8rem;color:#64748b;margin-bottom:12px;">Supports photos (JPG, PNG, WebP) and PDFs. Save each scanned bill as a Sales Invoice or Purchase Bill — automatically syncing clients, suppliers, stock &amp; ledger.</div>
+            <div id="scan-upload-panel-desc" style="font-size:0.8rem;color:#64748b;margin-bottom:12px;">Supports photos, PDFs, Excel (.xlsx/.xls), CSV, Word (.docx), and text files. Save each scanned bill as a Sales Invoice or Purchase Bill — automatically syncing clients, suppliers, stock &amp; ledger.</div>
             <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary" onclick="document.getElementById('scan-file-input').click()">Choose File(s) / PDF</button>
+              <button type="button" class="btn btn-primary" onclick="document.getElementById('scan-file-input').click()">Choose File(s) (Img / PDF / Excel / CSV)</button>
               <button type="button" class="btn btn-accent" onclick="InvoiceScanner.openCameraCapture()">Scan with Camera</button>
               <button type="button" class="btn btn-secondary" onclick="InvoiceScanner.clearQueue()">Clear</button>
             </div>
-            <input type="file" id="scan-file-input" accept="image/*,.pdf,application/pdf" multiple style="display:none;" onchange="InvoiceScanner.addFiles(this.files); this.value='';">
+            <input type="file" id="scan-file-input" accept="image/*,.pdf,application/pdf,.xlsx,.xls,.xlsm,.ods,.csv,.tsv,.txt,.json,.docx,.doc,.xml" multiple style="display:none;" onchange="InvoiceScanner.addFiles(this.files); this.value='';">
             <input type="file" id="scan-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="InvoiceScanner.addFiles(this.files); this.value='';">
           </div>
 
@@ -4011,14 +4011,14 @@
       <!-- Stock Book Scan Workspace -->
       <div id="stock-scan-panel" style="display:none;margin-bottom:14px;">
         <div style="border:2px dashed #94a3b8;border-radius:12px;padding:16px;text-align:center;background:#f8fafc;margin-bottom:10px;">
-          <div style="font-weight:800;font-size:0.95rem;color:#0f172a;margin-bottom:4px;">Upload Stock Register / Notebook Page(s)</div>
-          <div style="font-size:0.78rem;color:#64748b;margin-bottom:10px;">Supports handwritten register pages, printed stock sheets, or PDFs. AI extracts item names, sizes, quantities, units &amp; rates straight into Add Stock rows.</div>
+          <div style="font-weight:800;font-size:0.95rem;color:#0f172a;margin-bottom:4px;">Upload Stock Register / File(s)</div>
+          <div style="font-size:0.78rem;color:#64748b;margin-bottom:10px;">Supports notebook photos, PDFs, Excel (.xlsx/.xls), CSV, Word (.docx), and text lists. AI &amp; OCR extract item names, sizes, quantities, units &amp; rates straight into Add Stock rows.</div>
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-            <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('stock-scan-file-input').click()">Choose Photo(s) / PDF</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('stock-scan-file-input').click()">Choose File(s) (Img / PDF / Excel / CSV)</button>
             <button type="button" class="btn btn-accent btn-sm" onclick="InvoiceScanner.openCameraCapture('stock')">Scan with Camera</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="InvoiceScanner.clearStockQueue()">Clear</button>
           </div>
-          <input type="file" id="stock-scan-file-input" accept="image/*,.pdf,application/pdf" multiple style="display:none;" onchange="InvoiceScanner.addStockFiles(this.files); this.value='';">
+          <input type="file" id="stock-scan-file-input" accept="image/*,.pdf,application/pdf,.xlsx,.xls,.xlsm,.ods,.csv,.tsv,.txt,.json,.docx,.doc,.xml" multiple style="display:none;" onchange="InvoiceScanner.addStockFiles(this.files); this.value='';">
           <input type="file" id="stock-scan-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="InvoiceScanner.addStockFiles(this.files); this.value='';">
         </div>
 

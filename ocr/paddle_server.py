@@ -6,15 +6,18 @@ with zero cloud network calls.
 """
 
 import base64
+import csv
 import io
 import json
 import os
 import re
 import threading
+import xml.etree.ElementTree as ET
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageEnhance
 
 try:
     import pypdfium2 as pdfium
@@ -61,32 +64,152 @@ def get_ocr():
     return _OCR_ENGINE
 
 
-def decode_images_from_file(name: str, mime_type: str, data_b64: str):
+def preprocess_pil_for_ocr(img: Image.Image) -> np.ndarray:
+    img = img.convert("RGB")
+    w, h = img.size
+    if w < 1400:
+        scale = min(3.0, 1400.0 / max(1, w))
+        img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+    img = ImageEnhance.Contrast(img).enhance(1.25)
+    return np.array(img)
+
+
+def _extract_xlsx_lines(raw: bytes):
+    lines = []
+    try:
+        import openpyxl  # optional if user installed it for legacy/complex files
+        wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+        for ws in wb.worksheets:
+            for row in ws.iter_rows(values_only=True):
+                vals = [str(v).strip() for v in row if v is not None and str(v).strip() != ""]
+                if vals:
+                    lines.append("  ".join(vals))
+        if lines:
+            return lines
+    except Exception:
+        pass
+
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        shared = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            for si in root.iter():
+                if si.tag.endswith("}si") or si.tag == "si":
+                    txt = "".join(t.text or "" for t in si.iter() if t.tag.endswith("}t") or t.tag == "t")
+                    shared.append(txt)
+        sheets = sorted(n for n in zf.namelist() if re.match(r"xl/worksheets/sheet\d+\.xml$", n))
+        for s_name in sheets:
+            root = ET.fromstring(zf.read(s_name))
+            for row_el in root.iter():
+                if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
+                    continue
+                row_vals = []
+                for cell in row_el:
+                    ctype = cell.attrib.get("t", "")
+                    val_text = ""
+                    for child in cell:
+                        if child.tag.endswith("}v") or child.tag == "v":
+                            val_text = child.text or ""
+                        elif child.tag.endswith("}is") or child.tag == "is":
+                            val_text = "".join(t.text or "" for t in child.iter() if t.tag.endswith("}t") or t.tag == "t")
+                    if ctype == "s" and val_text.isdigit() and int(val_text) < len(shared):
+                        val_text = shared[int(val_text)]
+                    val_text = val_text.strip()
+                    if val_text:
+                        row_vals.append(val_text)
+                if row_vals:
+                    lines.append("  ".join(row_vals))
+    return lines
+
+
+def _extract_docx_lines(raw: bytes):
+    lines = []
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        if "word/document.xml" not in zf.namelist():
+            return lines
+        root = ET.fromstring(zf.read("word/document.xml"))
+        for el in root.iter():
+            tag = el.tag.split("}")[-1]
+            if tag == "tr":
+                cells = []
+                for tc in el:
+                    if tc.tag.split("}")[-1] == "tc":
+                        txt = "".join(t.text or "" for t in tc.iter() if t.tag.split("}")[-1] == "t").strip()
+                        if txt:
+                            cells.append(txt)
+                if cells:
+                    lines.append("  ".join(cells))
+            elif tag == "p":
+                txt = "".join(t.text or "" for t in el.iter() if t.tag.split("}")[-1] == "t").strip()
+                if txt and (not lines or txt not in lines[-1]):
+                    lines.append(txt)
+    return lines
+
+
+def extract_document_lines(name: str, mime_type: str, data_b64: str):
     if "," in data_b64 and data_b64.startswith("data:"):
         data_b64 = data_b64.split(",", 1)[1]
     raw = base64.b64decode(data_b64)
-    is_pdf = "pdf" in (mime_type or "").lower() or name.lower().endswith(".pdf")
+    low_name = (name or "").lower()
+    low_mime = (mime_type or "").lower()
 
+    if low_name.endswith((".xlsx", ".xlsm")) or "spreadsheetml" in low_mime:
+        return _extract_xlsx_lines(raw)
+
+    if low_name.endswith((".csv", ".tsv")) or "csv" in low_mime or "tab-separated" in low_mime:
+        text = raw.decode("utf-8-sig", errors="replace")
+        delim = "\t" if low_name.endswith(".tsv") else ","
+        out = []
+        for row in csv.reader(io.StringIO(text), delimiter=delim):
+            cells = [c.strip() for c in row if c and c.strip()]
+            if cells:
+                out.append("  ".join(cells))
+        return out
+
+    if low_name.endswith(".docx") or "wordprocessingml" in low_mime:
+        return _extract_docx_lines(raw)
+
+    if low_name.endswith((".txt", ".json", ".xml", ".html", ".htm", ".md")) or low_mime.startswith("text/") or "json" in low_mime:
+        text = raw.decode("utf-8-sig", errors="replace")
+        if low_name.endswith((".html", ".htm", ".xml")):
+            text = re.sub(r"<[^>]+>", " ", text)
+        return [ln.strip() for ln in text.splitlines() if ln.strip()]
+
+    is_pdf = "pdf" in low_mime or low_name.endswith(".pdf")
     if not is_pdf:
-        img = Image.open(io.BytesIO(raw)).convert("RGB")
-        return [np.array(img)]
+        img_np = preprocess_pil_for_ocr(Image.open(io.BytesIO(raw)))
+        return cluster_lines(run_paddle_on_image(img_np))
 
-    images = []
+    # PDF: try embedded text first; run PaddleOCR on rendered pages if scanned
+    lines = []
+    if fitz is not None:
+        doc = fitz.open(stream=raw, filetype="pdf")
+        for page in doc:
+            txt = (page.get_text("text") or "").strip()
+            if len(txt) >= 40:
+                lines.extend(ln.strip() for ln in txt.splitlines() if ln.strip())
+            else:
+                pix = page.get_pixmap(dpi=210)
+                img_np = preprocess_pil_for_ocr(Image.open(io.BytesIO(pix.tobytes("png"))))
+                lines.extend(cluster_lines(run_paddle_on_image(img_np)))
+        return lines
+
     if pdfium is not None:
         doc = pdfium.PdfDocument(raw)
         for idx in range(len(doc)):
             page = doc[idx]
-            bitmap = page.render(scale=2.0)
-            pil_img = bitmap.to_pil().convert("RGB")
-            images.append(np.array(pil_img))
-        return images
-    if fitz is not None:
-        doc = fitz.open(stream=raw, filetype="pdf")
-        for page in doc:
-            pix = page.get_pixmap(dpi=200)
-            pil_img = Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
-            images.append(np.array(pil_img))
-        return images
+            txt = ""
+            try:
+                txt = (page.get_textpage().get_text_range() or "").strip()
+            except Exception:
+                txt = ""
+            if len(txt) >= 40:
+                lines.extend(ln.strip() for ln in txt.splitlines() if ln.strip())
+            else:
+                bitmap = page.render(scale=2.2)
+                img_np = preprocess_pil_for_ocr(bitmap.to_pil())
+                lines.extend(cluster_lines(run_paddle_on_image(img_np)))
+        return lines
 
     raise RuntimeError(
         "PDF uploaded but neither pypdfium2 nor PyMuPDF is installed. Run: pip install pypdfium2"
@@ -323,7 +446,7 @@ def parse_invoice_lines(lines, company_hint=None):
         if skip_re.search(ln):
             continue
 
-        norm_ln = re.sub(r"[|]+", "  ", ln)
+        norm_ln = re.sub(r"[|,\t]+", "  ", ln)
         norm_ln = re.sub(r"[×x](?=\s*\d)", "  ", norm_ln, flags=re.I)
         norm_ln = re.sub(r"@(?=\s*\d)", "  ", norm_ln)
         parts = [t for t in norm_ln.split() if t]
@@ -446,6 +569,41 @@ def parse_invoice_lines(lines, company_hint=None):
     }
 
 
+def parse_stock_lines(lines):
+    parsed = parse_invoice_lines(lines)
+    if parsed.get("items"):
+        stock_items = []
+        for it in parsed["items"]:
+            stock_items.append({
+                "desc": it.get("desc", ""),
+                "size1": "",
+                "size2": "",
+                "pcs": "",
+                "qty": it.get("qty", 1) or 1,
+                "per": it.get("per", "pcs"),
+                "rate": it.get("rate", 0) or 0,
+            })
+        return {"items": stock_items, "rawText": "\n".join(lines)}
+
+    items = []
+    for ln in lines:
+        m = re.match(r"^(?:\d+\s*[.)]\s*)?(.+?)\s+(\d+(?:\.\d+)?)\s*(?:[x×*]\s*(\d+(?:\.\d+)?))?\s*(pcs|pc|nos|sqfeet|sqft|sqmt|sqm|rft|cft)?(?:\s+[@rs₹]*\s*(\d+(?:\.\d+)?))?$", ln.strip(), re.I)
+        if m:
+            s1 = m.group(2) if m.group(3) else ""
+            s2 = m.group(3) or ""
+            qty = (float(s1) * float(s2)) if m.group(3) else float(m.group(2))
+            items.append({
+                "desc": m.group(1).strip(" -|:"),
+                "size1": s1,
+                "size2": s2,
+                "pcs": "1" if m.group(3) else "",
+                "qty": qty or 1,
+                "per": infer_unit(m.group(4) or ln),
+                "rate": float(m.group(5)) if m.group(5) else 0,
+            })
+    return {"items": items, "rawText": "\n".join(lines)}
+
+
 class OCRHandler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, payload: dict):
         body = json.dumps(payload).encode("utf-8")
@@ -481,25 +639,22 @@ class OCRHandler(BaseHTTPRequestHandler):
             files = data.get("files") or []
             company_hint = data.get("companyHint") or {}
             combine_pages = bool(data.get("combineAsSingle", False))
+            mode = (data.get("mode") or "invoice").lower()
+            parser = parse_stock_lines if mode == "stock" else (lambda lns: parse_invoice_lines(lns, company_hint))
 
             if combine_pages:
                 all_lines = []
                 for f in files:
-                    imgs = decode_images_from_file(f.get("name", ""), f.get("mimeType", ""), f.get("dataBase64", ""))
-                    for img in imgs:
-                        all_lines.extend(cluster_lines(run_paddle_on_image(img)))
-                parsed = parse_invoice_lines(all_lines, company_hint)
+                    all_lines.extend(extract_document_lines(f.get("name", ""), f.get("mimeType", ""), f.get("dataBase64", "")))
+                parsed = parser(all_lines)
                 parsed["sourceFiles"] = [f.get("name", "document") for f in files]
                 self._send_json(200, {"engine": "paddleocr", "results": [parsed]})
                 return
 
             results = []
             for f in files:
-                file_lines = []
-                imgs = decode_images_from_file(f.get("name", ""), f.get("mimeType", ""), f.get("dataBase64", ""))
-                for img in imgs:
-                    file_lines.extend(cluster_lines(run_paddle_on_image(img)))
-                parsed = parse_invoice_lines(file_lines, company_hint)
+                file_lines = extract_document_lines(f.get("name", ""), f.get("mimeType", ""), f.get("dataBase64", ""))
+                parsed = parser(file_lines)
                 parsed["sourceFiles"] = [f.get("name", "document")]
                 results.append(parsed)
 
