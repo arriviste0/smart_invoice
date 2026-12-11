@@ -81,6 +81,16 @@ namespace AnnapurnaBilling
                     context.Response.Close();
                     return;
                 }
+                if (String.Equals(requested, "__ocr" + Path.DirectorySeparatorChar + "env", StringComparison.OrdinalIgnoreCase))
+                {
+                    byte[] envJson = Encoding.UTF8.GetBytes(ReadLocalEnvJson());
+                    context.Response.ContentType = "application/json; charset=utf-8";
+                    context.Response.AddHeader("Cache-Control", "no-store");
+                    context.Response.ContentLength64 = envJson.Length;
+                    context.Response.OutputStream.Write(envJson, 0, envJson.Length);
+                    context.Response.Close();
+                    return;
+                }
                 string filePath = Path.GetFullPath(Path.Combine(Root, requested));
                 string rootPath = Path.GetFullPath(Root);
                 if (!filePath.StartsWith(rootPath, StringComparison.OrdinalIgnoreCase) || !File.Exists(filePath))
@@ -130,6 +140,55 @@ namespace AnnapurnaBilling
                 byte[] digest = hash.ComputeHash(Encoding.UTF8.GetBytes("com.annapurna.billing:" + machineGuid));
                 return Convert.ToBase64String(digest).Replace('+', '-').Replace('/', '_').TrimEnd('=');
             }
+        }
+
+        private static string ReadLocalEnvJson()
+        {
+            string[] candidates = {
+                Path.Combine(Root, ".env"),
+                Path.GetFullPath(Path.Combine(Root, "..", ".env"))
+            };
+            string envFile = null;
+            foreach (string c in candidates)
+            {
+                if (File.Exists(c)) { envFile = c; break; }
+            }
+            if (envFile == null) return "{}";
+
+            string[] allowed = {
+                "AI_PROVIDER", "GROQ_API_KEY", "GROQ_MODEL",
+                "GEMINI_API_KEY", "GEMINI_MODEL",
+                "OPENAI_API_KEY", "OPENAI_MODEL",
+                "CLAUDE_API_KEY", "CLAUDE_MODEL",
+                "DOCUMENT_AI_ENDPOINT", "DOCUMENT_AI_TOKEN",
+                "PADDLE_OCR_URL"
+            };
+            StringBuilder sb = new StringBuilder("{");
+            bool first = true;
+            try
+            {
+                foreach (string raw in File.ReadAllLines(envFile, Encoding.UTF8))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith("#")) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim().ToUpperInvariant();
+                    string v = line.Substring(eq + 1).Trim().Trim('"', '\'');
+                    if (v.Length == 0 || Array.IndexOf(allowed, k) < 0) continue;
+                    if (!first) sb.Append(',');
+                    first = false;
+                    sb.Append('"').Append(JsonEscape(k)).Append("\":\"").Append(JsonEscape(v)).Append('"');
+                }
+            }
+            catch { return "{}"; }
+            sb.Append('}');
+            return sb.ToString();
+        }
+
+        private static string JsonEscape(string s)
+        {
+            return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "");
         }
     }
 }

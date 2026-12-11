@@ -68,9 +68,28 @@
   let scannedInvoices = [];
   let activeCameraStream = null;
   let lastEngineUsed = '';
+  let serverEnvDefaults = { aiProvider: '', paddleUrl: '', providers: {} };
 
   function cloneDefaults() {
     return JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+  }
+
+  function getBakedProviderConfig(pid, baseProviders) {
+    const baked = (window.VYAPAR_OCR_CONFIG && typeof window.VYAPAR_OCR_CONFIG === 'object') ? window.VYAPAR_OCR_CONFIG : {};
+    const srvP = (serverEnvDefaults.providers && serverEnvDefaults.providers[pid]) || {};
+    const bakedP = (baked.providers && baked.providers[pid]) || {};
+    const defP = baseProviders[pid];
+    const legacyBakedKey = pid === 'groq' ? (baked.groqApiKey || '') : '';
+    const legacyBakedModel = pid === 'groq' ? (baked.groqModel || '') : '';
+
+    let model = srvP.model || bakedP.model || legacyBakedModel || defP.model;
+    if (pid === 'groq' && DEPRECATED_GROQ_MODELS.has(model)) model = defP.model;
+
+    return {
+      apiKey: srvP.apiKey || bakedP.apiKey || legacyBakedKey || '',
+      model,
+      endpoint: srvP.endpoint || bakedP.endpoint || ''
+    };
   }
 
   function loadSettings() {
@@ -79,26 +98,34 @@
     let parsed = {};
     try { parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}; } catch (_) {}
 
-    const aiProvider = PROVIDERS[parsed.aiProvider] ? parsed.aiProvider : (PROVIDERS[baked.aiProvider] ? baked.aiProvider : base.aiProvider);
-    const paddleUrl = (parsed.paddleUrl || baked.paddleUrl || base.paddleUrl).replace(/\/$/, '');
+    const defaultProvider = PROVIDERS[serverEnvDefaults.aiProvider] ? serverEnvDefaults.aiProvider
+      : (PROVIDERS[baked.aiProvider] ? baked.aiProvider : base.aiProvider);
+    const aiProvider = PROVIDERS[parsed.aiProvider] ? parsed.aiProvider : defaultProvider;
+    const paddleUrl = (parsed.paddleUrl || serverEnvDefaults.paddleUrl || baked.paddleUrl || base.paddleUrl).replace(/\/$/, '');
     const providers = {};
 
     Object.keys(PROVIDERS).forEach(pid => {
-      const defP = base.providers[pid];
-      const bakedP = (baked.providers && baked.providers[pid]) || {};
+      const bakedCfg = getBakedProviderConfig(pid, base.providers);
       const savedP = (parsed.providers && parsed.providers[pid]) || {};
 
       // Backwards compatibility with legacy flat groqApiKey / groqModel fields
-      const legacyKey = pid === 'groq' ? (parsed.groqApiKey || baked.groqApiKey || '') : '';
-      const legacyModel = pid === 'groq' ? (parsed.groqModel || baked.groqModel || '') : '';
+      const legacySavedKey = pid === 'groq' ? (parsed.groqApiKey || '') : '';
+      const legacySavedModel = pid === 'groq' ? (parsed.groqModel || '') : '';
+      let customApiKey = (savedP.apiKey || legacySavedKey || '').trim();
+      if (customApiKey && bakedCfg.apiKey && customApiKey === bakedCfg.apiKey) {
+        customApiKey = '';
+      }
 
-      let model = savedP.model || legacyModel || bakedP.model || defP.model;
-      if (pid === 'groq' && DEPRECATED_GROQ_MODELS.has(model)) model = defP.model;
+      let model = savedP.model || legacySavedModel || bakedCfg.model;
+      if (pid === 'groq' && DEPRECATED_GROQ_MODELS.has(model)) model = base.providers.groq.model;
 
       providers[pid] = {
-        apiKey: savedP.apiKey || legacyKey || bakedP.apiKey || '',
+        apiKey: customApiKey || bakedCfg.apiKey || '',
+        customApiKey,
+        hasCustomKey: Boolean(customApiKey),
+        hasDefaultKey: Boolean(bakedCfg.apiKey) || (pid === 'groq' && !!getWorkerProxyUrl()),
         model,
-        endpoint: savedP.endpoint || bakedP.endpoint || ''
+        endpoint: savedP.endpoint || bakedCfg.endpoint || ''
       };
     });
 
@@ -107,27 +134,53 @@
 
   function saveSettings(partial) {
     const cur = loadSettings();
-    const next = Object.assign({}, cur, partial || {});
-    if (partial && partial.providers) {
-      next.providers = Object.assign({}, cur.providers);
-      Object.keys(partial.providers).forEach(pid => {
-        next.providers[pid] = Object.assign({}, cur.providers[pid] || {}, partial.providers[pid] || {});
-      });
-    }
+    const base = cloneDefaults();
+    let parsed = {};
+    try { parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {}; } catch (_) {}
+    const storedProviders = {};
+
+    Object.keys(PROVIDERS).forEach(pid => {
+      const bakedCfg = getBakedProviderConfig(pid, base.providers);
+      const prevCustom = cur.providers[pid] ? cur.providers[pid].customApiKey : '';
+      const patchP = partial && partial.providers && partial.providers[pid];
+      const nextCustom = patchP && Object.prototype.hasOwnProperty.call(patchP, 'apiKey')
+        ? String(patchP.apiKey || '').trim()
+        : prevCustom;
+      const sanitizedCustom = (nextCustom && bakedCfg.apiKey && nextCustom === bakedCfg.apiKey) ? '' : nextCustom;
+      storedProviders[pid] = {
+        apiKey: sanitizedCustom,
+        model: (patchP && patchP.model) || (cur.providers[pid] && cur.providers[pid].model) || bakedCfg.model,
+        endpoint: patchP && Object.prototype.hasOwnProperty.call(patchP, 'endpoint')
+          ? String(patchP.endpoint || '').trim()
+          : ((cur.providers[pid] && cur.providers[pid].endpoint) || '')
+      };
+    });
+
+    const next = {
+      aiProvider: (partial && partial.aiProvider) || cur.aiProvider,
+      paddleUrl: (partial && partial.paddleUrl) || cur.paddleUrl,
+      autoAddNewStock: partial && Object.prototype.hasOwnProperty.call(partial, 'autoAddNewStock') ? partial.autoAddNewStock : cur.autoAddNewStock,
+      autoSyncStockQty: partial && Object.prototype.hasOwnProperty.call(partial, 'autoSyncStockQty') ? partial.autoSyncStockQty : cur.autoSyncStockQty,
+      providers: storedProviders
+    };
+    if (parsed.groqApiKey) delete next.groqApiKey;
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
     syncSettingsInputs();
-    return next;
+    return loadSettings();
   }
 
   function populateProviderFields(providerId, settingsObj) {
     const pid = PROVIDERS[providerId] ? providerId : 'groq';
     const meta = PROVIDERS[pid];
     const s = settingsObj || loadSettings();
-    const pCfg = (s.providers && s.providers[pid]) || { apiKey: '', model: meta.defaultModel, endpoint: '' };
+    const pCfg = (s.providers && s.providers[pid]) || { apiKey: '', customApiKey: '', hasCustomKey: false, hasDefaultKey: false, model: meta.defaultModel, endpoint: '' };
 
     const provEl = document.getElementById('cfg_ai_provider');
     const keyEl = document.getElementById('cfg_ai_api_key');
     const keyLbl = document.getElementById('cfg_ai_key_label');
+    const toggleBtn = document.getElementById('cfg_ai_key_toggle_btn');
+    const clearBtn = document.getElementById('cfg_ai_key_clear_btn');
+    const statusEl = document.getElementById('cfg_ai_key_status');
     const modEl = document.getElementById('cfg_ai_model');
     const modGrp = document.getElementById('cfg_ai_model_group');
     const epGrp = document.getElementById('cfg_ai_endpoint_group');
@@ -137,8 +190,36 @@
     if (provEl) provEl.value = pid;
     if (keyLbl) keyLbl.textContent = meta.keyLabel;
     if (keyEl) {
-      keyEl.placeholder = meta.keyPlaceholder;
-      keyEl.value = pCfg.apiKey || '';
+      keyEl.type = 'password';
+      if (pCfg.hasCustomKey) {
+        keyEl.value = pCfg.customApiKey;
+        keyEl.placeholder = meta.keyPlaceholder;
+      } else {
+        keyEl.value = '';
+        keyEl.placeholder = pCfg.hasDefaultKey
+          ? 'Built-in API key active (hidden) — enter your own to override'
+          : meta.keyPlaceholder;
+      }
+    }
+    if (toggleBtn) {
+      toggleBtn.textContent = 'Show';
+      toggleBtn.style.display = pCfg.hasCustomKey ? '' : 'none';
+    }
+    if (clearBtn) {
+      clearBtn.style.display = pCfg.hasCustomKey ? '' : 'none';
+      clearBtn.textContent = pCfg.hasDefaultKey ? 'Use Default' : 'Clear Key';
+    }
+    if (statusEl) {
+      if (pCfg.hasCustomKey) {
+        statusEl.textContent = 'Using your own API key. Click Show to view or edit it.';
+        statusEl.style.color = '#166534';
+      } else if (pCfg.hasDefaultKey) {
+        statusEl.textContent = 'Default API key is active and hidden. You can change the model below, or enter your own API key above.';
+        statusEl.style.color = '#475569';
+      } else {
+        statusEl.textContent = 'No built-in API key for this provider. Enter your own API key above to use it.';
+        statusEl.style.color = '#64748b';
+      }
     }
     if (modGrp) modGrp.style.display = meta.needsEndpoint ? 'none' : '';
     if (modEl) {
@@ -150,6 +231,24 @@
     if (listEl) {
       listEl.innerHTML = meta.models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
     }
+  }
+
+  function onApiKeyInput(val) {
+    const keyEl = document.getElementById('cfg_ai_api_key');
+    const toggleBtn = document.getElementById('cfg_ai_key_toggle_btn');
+    const hasTyped = String(val || '').trim().length > 0;
+    if (toggleBtn) toggleBtn.style.display = hasTyped ? '' : 'none';
+    if (!hasTyped && keyEl) {
+      keyEl.type = 'password';
+      if (toggleBtn) toggleBtn.textContent = 'Show';
+    }
+  }
+
+  function clearCustomApiKey() {
+    const provEl = document.getElementById('cfg_ai_provider');
+    const pid = (provEl && PROVIDERS[provEl.value]) ? provEl.value : 'groq';
+    saveSettings({ providers: { [pid]: { apiKey: '' } } });
+    if (typeof showToast === 'function') showToast('Custom API key cleared (using default if available)');
   }
 
   function syncSettingsInputs() {
@@ -226,19 +325,20 @@
       const res = await fetch('/__ocr/env', { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
-      const s = loadSettings();
-      const patch = { providers: {} };
-      if (data.AI_PROVIDER && PROVIDERS[data.AI_PROVIDER.toLowerCase()] && !localStorage.getItem(SETTINGS_KEY)) {
-        patch.aiProvider = data.AI_PROVIDER.toLowerCase();
+      const srv = { aiProvider: '', paddleUrl: '', providers: {} };
+      if (data.AI_PROVIDER && PROVIDERS[data.AI_PROVIDER.toLowerCase()]) {
+        srv.aiProvider = data.AI_PROVIDER.toLowerCase();
       }
-      if (data.GROQ_API_KEY && !s.providers.groq.apiKey) patch.providers.groq = { apiKey: data.GROQ_API_KEY, model: data.GROQ_MODEL || s.providers.groq.model };
-      if (data.GEMINI_API_KEY && !s.providers.gemini.apiKey) patch.providers.gemini = { apiKey: data.GEMINI_API_KEY, model: data.GEMINI_MODEL || s.providers.gemini.model };
-      if (data.OPENAI_API_KEY && !s.providers.openai.apiKey) patch.providers.openai = { apiKey: data.OPENAI_API_KEY, model: data.OPENAI_MODEL || s.providers.openai.model };
-      if (data.CLAUDE_API_KEY && !s.providers.claude.apiKey) patch.providers.claude = { apiKey: data.CLAUDE_API_KEY, model: data.CLAUDE_MODEL || s.providers.claude.model };
-      if ((data.DOCUMENT_AI_TOKEN || data.DOCUMENT_AI_ENDPOINT) && !s.providers.documentai.endpoint) {
-        patch.providers.documentai = { apiKey: data.DOCUMENT_AI_TOKEN || '', endpoint: data.DOCUMENT_AI_ENDPOINT || '' };
+      if (data.PADDLE_OCR_URL) srv.paddleUrl = data.PADDLE_OCR_URL.replace(/\/$/, '');
+      if (data.GROQ_API_KEY || data.GROQ_MODEL) srv.providers.groq = { apiKey: data.GROQ_API_KEY || '', model: data.GROQ_MODEL || '' };
+      if (data.GEMINI_API_KEY || data.GEMINI_MODEL) srv.providers.gemini = { apiKey: data.GEMINI_API_KEY || '', model: data.GEMINI_MODEL || '' };
+      if (data.OPENAI_API_KEY || data.OPENAI_MODEL) srv.providers.openai = { apiKey: data.OPENAI_API_KEY || '', model: data.OPENAI_MODEL || '' };
+      if (data.CLAUDE_API_KEY || data.CLAUDE_MODEL) srv.providers.claude = { apiKey: data.CLAUDE_API_KEY || '', model: data.CLAUDE_MODEL || '' };
+      if (data.DOCUMENT_AI_TOKEN || data.DOCUMENT_AI_ENDPOINT) {
+        srv.providers.documentai = { apiKey: data.DOCUMENT_AI_TOKEN || '', endpoint: data.DOCUMENT_AI_ENDPOINT || '' };
       }
-      if (Object.keys(patch.providers).length || patch.aiProvider) saveSettings(patch);
+      serverEnvDefaults = srv;
+      syncSettingsInputs();
     } catch (_) {}
   }
 
@@ -1867,6 +1967,8 @@
     cancelAllScanned,
     saveOcrSettingsFromForm,
     onProviderSelectChange,
+    onApiKeyInput,
+    clearCustomApiKey,
     syncSettingsInputs,
     checkPaddleHealth,
     importEnvFile,

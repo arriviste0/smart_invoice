@@ -3698,9 +3698,11 @@
               <div class="form-group" style="grid-column: 1 / -1;">
                 <label id="cfg_ai_key_label">API Key</label>
                 <div style="display:flex;gap:6px;">
-                  <input type="password" id="cfg_ai_api_key" class="form-control" placeholder="Enter API key">
-                  <button type="button" class="btn btn-secondary btn-sm" style="padding:0 12px;" onclick="InvoiceScanner.toggleKeyVisibility('cfg_ai_api_key', this)">Show</button>
+                  <input type="password" id="cfg_ai_api_key" class="form-control" placeholder="Enter API key" autocomplete="off" oninput="InvoiceScanner.onApiKeyInput(this.value)">
+                  <button type="button" id="cfg_ai_key_toggle_btn" class="btn btn-secondary btn-sm" style="padding:0 12px;display:none;" onclick="InvoiceScanner.toggleKeyVisibility('cfg_ai_api_key', this)">Show</button>
+                  <button type="button" id="cfg_ai_key_clear_btn" class="btn btn-secondary btn-sm" style="padding:0 10px;display:none;white-space:nowrap;" onclick="InvoiceScanner.clearCustomApiKey()">Use Default</button>
                 </div>
+                <div id="cfg_ai_key_status" style="font-size:0.74rem;color:#64748b;margin-top:4px;"></div>
               </div>
               <div class="form-group" id="cfg_ai_endpoint_group" style="grid-column: 1 / -1; display:none;">
                 <label id="cfg_ai_endpoint_label">Document AI Processor URL</label>
@@ -4578,9 +4580,13 @@
         }
       });
 
-      // Register Service Worker for offline PWA
+      // Unregister stale localhost SW caches from older desktop launcher versions; only register SW on public HTTPS web origins
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('./service-worker.js').catch(() => {});
+        if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+          navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister())).catch(() => {});
+        } else if (location.protocol === 'https:' && location.hostname !== 'appassets.androidplatform.net') {
+          navigator.serviceWorker.register('./service-worker.js').catch(() => {});
+        }
       }
     }
 
@@ -5431,7 +5437,7 @@
             </svg>
             <div style="font-weight: 700; color: #1e293b; font-size: 1rem; margin-bottom: 4px;">No Invoices Found</div>
             <div style="font-size: 0.82rem; margin-bottom: 14px;">${search || statusFilter !== 'ALL' ? 'No invoices match your current search / filter.' : 'Create your first invoice in seconds'}</div>
-            <button type="button" class="btn btn-primary btn-sm" onclick="switchView('create')">
+            <button type="button" class="btn btn-primary btn-sm" onclick="initDefaultForm(); switchView('create');">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               New Invoice
             </button>

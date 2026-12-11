@@ -1,4 +1,4 @@
-﻿/*
+/*
  * License service configuration.
  *
  * Before releasing an activation-protected build, replace SERVICE_URL with the
