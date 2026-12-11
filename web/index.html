@@ -3998,6 +3998,41 @@
         <button class="modal-close-btn" onclick="closeInventoryModal()">&times;</button>
       </div>
 
+      <!-- Entry Mode Switch: Manual Entry vs Scan Stock Book (AI / OCR) -->
+      <div id="stock-entry-mode-bar" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;background:#f8fafc;padding:8px;border-radius:10px;border:1px solid #cbd5e1;">
+        <button type="button" id="stock-mode-btn-manual" class="btn btn-primary" style="flex:1;min-width:140px;font-weight:700;" onclick="InvoiceScanner.setStockEntryMode('manual')">
+          Manual Entry
+        </button>
+        <button type="button" id="stock-mode-btn-scan" class="btn btn-secondary" style="flex:1;min-width:140px;font-weight:700;" onclick="InvoiceScanner.setStockEntryMode('scan')">
+          Upload / Scan Stock Book (AI / OCR)
+        </button>
+      </div>
+
+      <!-- Stock Book Scan Workspace -->
+      <div id="stock-scan-panel" style="display:none;margin-bottom:14px;">
+        <div style="border:2px dashed #94a3b8;border-radius:12px;padding:16px;text-align:center;background:#f8fafc;margin-bottom:10px;">
+          <div style="font-weight:800;font-size:0.95rem;color:#0f172a;margin-bottom:4px;">Upload Stock Register / Notebook Page(s)</div>
+          <div style="font-size:0.78rem;color:#64748b;margin-bottom:10px;">Supports handwritten register pages, printed stock sheets, or PDFs. AI extracts item names, sizes, quantities, units &amp; rates straight into Add Stock rows.</div>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('stock-scan-file-input').click()">Choose Photo(s) / PDF</button>
+            <button type="button" class="btn btn-accent btn-sm" onclick="InvoiceScanner.openCameraCapture('stock')">Scan with Camera</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="InvoiceScanner.clearStockQueue()">Clear</button>
+          </div>
+          <input type="file" id="stock-scan-file-input" accept="image/*,.pdf,application/pdf" multiple style="display:none;" onchange="InvoiceScanner.addStockFiles(this.files); this.value='';">
+          <input type="file" id="stock-scan-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="InvoiceScanner.addStockFiles(this.files); this.value='';">
+        </div>
+
+        <div id="stock-scan-queue-count" style="font-size:0.8rem;font-weight:700;color:#334155;margin-bottom:6px;">No pages selected</div>
+        <div id="stock-scan-queue" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-bottom:10px;"></div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-bottom:10px;">
+          <button type="button" class="btn btn-primary" onclick="InvoiceScanner.runStockScan('api')">Scan Stock Book with AI</button>
+          <button type="button" class="btn btn-accent" onclick="InvoiceScanner.runStockScan('local')">Scan Locally (OCR Fallback)</button>
+        </div>
+
+        <div id="stock-scan-status" style="display:none;padding:10px 12px;border-radius:8px;border:1px solid #bfdbfe;font-size:0.82rem;font-weight:600;"></div>
+      </div>
+
       <form id="inventory-form" onsubmit="event.preventDefault(); saveInventoryItem();">
         <input type="hidden" id="inv_item_id">
 
@@ -7888,10 +7923,15 @@
       const container = document.getElementById('stock-items-container');
       const addBtnsHeader = document.getElementById('stock-modal-add-btns');
       const addBtnsBottom = document.getElementById('stock-bottom-add-btns');
+      const modeBar = document.getElementById('stock-entry-mode-bar');
       const submitBtn = document.getElementById('stock-submit-btn');
 
       if (!container) return;
       container.innerHTML = '';
+
+      if (typeof InvoiceScanner !== 'undefined' && typeof InvoiceScanner.setStockEntryMode === 'function') {
+        InvoiceScanner.setStockEntryMode('manual');
+      }
 
       if (id) {
         const item = inventory.find(x => x.id === id);
@@ -7899,6 +7939,7 @@
 
         if (titleEl) titleEl.innerText = 'Edit Stock Item';
         document.getElementById('inv_item_id').value = item.id;
+        if (modeBar) modeBar.style.display = 'none';
         if (addBtnsHeader) addBtnsHeader.style.display = 'none';
         if (addBtnsBottom) addBtnsBottom.style.display = 'none';
         if (submitBtn) submitBtn.innerText = 'Update Stock Item';
@@ -7917,6 +7958,7 @@
       } else {
         if (titleEl) titleEl.innerText = 'Add Stock & Material Items (Batch Entry)';
         document.getElementById('inv_item_id').value = '';
+        if (modeBar) modeBar.style.display = 'flex';
         if (addBtnsHeader) addBtnsHeader.style.display = 'flex';
         if (addBtnsBottom) addBtnsBottom.style.display = 'flex';
         if (submitBtn) submitBtn.innerText = 'Save Stock';

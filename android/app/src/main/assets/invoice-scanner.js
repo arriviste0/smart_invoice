@@ -65,8 +65,10 @@
   };
 
   let queuedFiles = [];
+  let stockQueuedFiles = [];
   let scannedInvoices = [];
   let activeCameraStream = null;
+  let cameraTarget = 'invoice';
   let lastEngineUsed = '';
   let defaultUploadContext = 'auto';
   let envLoadPromise = null;
@@ -554,11 +556,12 @@
   }
 
   // Camera capture modal for desktop/mobile webcams
-  async function openCameraCapture() {
+  async function openCameraCapture(target = 'invoice') {
+    cameraTarget = target === 'stock' ? 'stock' : 'invoice';
     const modal = document.getElementById('scan-camera-modal');
     const video = document.getElementById('scan-camera-video');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      const nativeCam = document.getElementById('scan-camera-input');
+      const nativeCam = document.getElementById(cameraTarget === 'stock' ? 'stock-scan-camera-input' : 'scan-camera-input');
       if (nativeCam) nativeCam.click();
       return;
     }
@@ -567,7 +570,7 @@
       if (video) video.srcObject = activeCameraStream;
       if (modal) modal.classList.add('active');
     } catch (_) {
-      const nativeCam = document.getElementById('scan-camera-input');
+      const nativeCam = document.getElementById(cameraTarget === 'stock' ? 'stock-scan-camera-input' : 'scan-camera-input');
       if (nativeCam) nativeCam.click();
     }
   }
@@ -592,8 +595,9 @@
     canvas.getContext('2d').drawImage(video, 0, 0);
     canvas.toBlob(blob => {
       if (!blob) return;
-      const file = new File([blob], `camera_invoice_${Date.now()}.jpg`, { type: 'image/jpeg' });
-      addFiles([file]);
+      const file = new File([blob], `camera_${cameraTarget}_${Date.now()}.jpg`, { type: 'image/jpeg' });
+      if (cameraTarget === 'stock') addStockFiles([file]);
+      else addFiles([file]);
       if (typeof showToast === 'function') showToast('Captured page added to queue');
     }, 'image/jpeg', 0.92);
   }
@@ -879,9 +883,9 @@
     return m ? { mimeType: m[1], base64: m[2] } : { mimeType: 'image/jpeg', base64: String(dataUrl || '') };
   }
 
-  async function callGroq(dataUrls, pCfg) {
+  async function callGroq(dataUrls, pCfg, promptText) {
     const model = pCfg.model || PROVIDERS.groq.defaultModel;
-    const content = [{ type: 'text', text: buildAiExtractionPrompt() }];
+    const content = [{ type: 'text', text: promptText || buildAiExtractionPrompt() }];
     dataUrls.slice(0, 3).forEach(url => content.push({ type: 'image_url', image_url: { url } }));
     const messages = [{ role: 'user', content }];
 
@@ -911,9 +915,9 @@
     return parseAiJsonResponse(text);
   }
 
-  async function callOpenAI(dataUrls, pCfg) {
+  async function callOpenAI(dataUrls, pCfg, promptText) {
     const model = pCfg.model || PROVIDERS.openai.defaultModel;
-    const content = [{ type: 'text', text: buildAiExtractionPrompt() }];
+    const content = [{ type: 'text', text: promptText || buildAiExtractionPrompt() }];
     dataUrls.slice(0, 5).forEach(url => content.push({ type: 'image_url', image_url: { url } }));
     const resp = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
@@ -927,9 +931,9 @@
     return parseAiJsonResponse(text);
   }
 
-  async function callGemini(dataUrls, pCfg) {
+  async function callGemini(dataUrls, pCfg, promptText) {
     const model = pCfg.model || PROVIDERS.gemini.defaultModel;
-    const parts = [{ text: buildAiExtractionPrompt() }];
+    const parts = [{ text: promptText || buildAiExtractionPrompt() }];
     dataUrls.slice(0, 5).forEach(url => {
       const { mimeType, base64 } = splitDataUrl(url);
       parts.push({ inline_data: { mime_type: mimeType, data: base64 } });
@@ -946,14 +950,14 @@
     return parseAiJsonResponse(text);
   }
 
-  async function callClaude(dataUrls, pCfg) {
+  async function callClaude(dataUrls, pCfg, promptText) {
     const model = pCfg.model || PROVIDERS.claude.defaultModel;
     const content = [];
     dataUrls.slice(0, 5).forEach(url => {
       const { mimeType, base64 } = splitDataUrl(url);
       content.push({ type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } });
     });
-    content.push({ type: 'text', text: buildAiExtractionPrompt() });
+    content.push({ type: 'text', text: promptText || buildAiExtractionPrompt() });
 
     const resp = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -1029,15 +1033,268 @@
     });
   }
 
-  async function callSelectedAiProvider(dataUrls, settings) {
+  async function callSelectedAiProvider(dataUrls, settings, promptText) {
     const pid = PROVIDERS[settings.aiProvider] ? settings.aiProvider : 'groq';
     const pCfg = (settings.providers && settings.providers[pid]) || {};
-    if (pid === 'groq') return callGroq(dataUrls, pCfg);
-    if (pid === 'gemini') return callGemini(dataUrls, pCfg);
-    if (pid === 'openai') return callOpenAI(dataUrls, pCfg);
-    if (pid === 'claude') return callClaude(dataUrls, pCfg);
+    if (pid === 'groq') return callGroq(dataUrls, pCfg, promptText);
+    if (pid === 'gemini') return callGemini(dataUrls, pCfg, promptText);
+    if (pid === 'openai') return callOpenAI(dataUrls, pCfg, promptText);
+    if (pid === 'claude') return callClaude(dataUrls, pCfg, promptText);
     if (pid === 'documentai') return callDocumentAi(dataUrls, pCfg);
     throw new Error('Unsupported AI provider: ' + pid);
+  }
+
+  function buildStockExtractionPrompt() {
+    return [
+      'Extract EVERY stock or material entry from this register book, handwritten stock notebook, or inventory list into strict JSON.',
+      'Return ONLY a JSON object with this exact shape:',
+      '{',
+      '  "items": [',
+      '    { "desc": "item or material name", "size1": "", "size2": "", "pcs": "", "qty": 1, "per": "sqfeet|sqmt|pcs|rft|cft", "rate": 0 }',
+      '  ]',
+      '}',
+      'Rules:',
+      '- Include every single line item visible in the image(s), even if handwritten or abbreviated.',
+      '- If dimensions like 8x4 or 6x3 are written, put numeric size1 and size2 and pcs count if shown; leave "" if not dimension-based.',
+      '- Normalize "per" to one of: sqfeet, sqmt, pcs, rft, cft (default "pcs" if unit not written).',
+      '- Use numeric values for qty (default 1 if missing) and rate (0 if price not written).',
+      '- Do not invent items not shown in the image.'
+    ].join('\n');
+  }
+
+  function parseStockFromText(text) {
+    const parsed = parseInvoiceFromText(text);
+    if (parsed.items && parsed.items.length) return parsed.items;
+    const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(l => l.length >= 2);
+    const items = [];
+    lines.forEach(ln => {
+      const m = ln.match(/^(?:\d+\s*[.)]\s*)?(.+?)\s+(\d+(?:\.\d+)?)\s*(?:[x×*]\s*(\d+(?:\.\d+)?))?\s*(pcs|pc|nos|sqfeet|sqft|sqmt|sqm|rft|cft)?(?:\s+[@rs₹]*\s*(\d+(?:\.\d+)?))?$/i);
+      if (m) {
+        const s1 = m[3] ? m[2] : '';
+        const s2 = m[3] ? m[3] : '';
+        const qty = m[3] ? (toNum(s1) * toNum(s2)) || 1 : (toNum(m[2]) || 1);
+        items.push({
+          desc: m[1].trim(),
+          size1: s1,
+          size2: s2,
+          pcs: m[3] ? '1' : '',
+          qty,
+          per: normalizeUnitName(m[4] || ln),
+          rate: toNum(m[5])
+        });
+      }
+    });
+    return items;
+  }
+
+  function setStockStatus(text, isBusy = false, isError = false) {
+    const el = document.getElementById('stock-scan-status');
+    if (!el) return;
+    if (!text) { el.style.display = 'none'; return; }
+    el.style.display = 'block';
+    el.style.background = isError ? '#fef2f2' : (isBusy ? '#eff6ff' : '#f0fdf4');
+    el.style.borderColor = isError ? '#fecaca' : (isBusy ? '#bfdbfe' : '#bbf7d0');
+    el.style.color = isError ? '#991b1b' : (isBusy ? '#1e40af' : '#166534');
+    el.textContent = text;
+  }
+
+  function setStockEntryMode(mode) {
+    const isScan = mode === 'scan';
+    const manBtn = document.getElementById('stock-mode-btn-manual');
+    const scanBtn = document.getElementById('stock-mode-btn-scan');
+    const scanPanel = document.getElementById('stock-scan-panel');
+    const formEl = document.getElementById('inventory-form');
+    if (manBtn) {
+      manBtn.classList.toggle('btn-primary', !isScan);
+      manBtn.classList.toggle('btn-secondary', isScan);
+    }
+    if (scanBtn) {
+      scanBtn.classList.toggle('btn-primary', isScan);
+      scanBtn.classList.toggle('btn-secondary', !isScan);
+    }
+    if (scanPanel) scanPanel.style.display = isScan ? 'block' : 'none';
+    if (formEl) formEl.style.display = isScan ? 'none' : '';
+  }
+
+  function renderStockQueue() {
+    const qEl = document.getElementById('stock-scan-queue');
+    const cEl = document.getElementById('stock-scan-queue-count');
+    if (!qEl) return;
+    if (cEl) cEl.textContent = stockQueuedFiles.length ? `${stockQueuedFiles.length} page${stockQueuedFiles.length > 1 ? 's' : ''} ready` : 'No pages selected';
+    if (!stockQueuedFiles.length) { qEl.innerHTML = ''; return; }
+    qEl.innerHTML = stockQueuedFiles.map(f => `
+      <div style="display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:6px 8px;">
+        ${f.previewUrl
+          ? `<img src="${f.previewUrl}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;flex-shrink:0;">`
+          : `<div style="width:36px;height:36px;border-radius:6px;background:#fee2e2;color:#b91c1c;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:0.7rem;flex-shrink:0;">PDF</div>`
+        }
+        <div style="flex:1;min-width:0;font-size:0.8rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(f.name)}</div>
+        <button type="button" class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:0.72rem;" onclick="InvoiceScanner.removeStockQueuedFile('${f.id}')">Remove</button>
+      </div>
+    `).join('');
+  }
+
+  function addStockFiles(fileList) {
+    const incoming = Array.from(fileList || []).filter(Boolean);
+    if (!incoming.length) return;
+    incoming.forEach(file => {
+      const id = 'stkdoc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      stockQueuedFiles.push({
+        id,
+        file,
+        name: file.name || ('stock_' + stockQueuedFiles.length + '.jpg'),
+        mimeType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
+        isPdf,
+        previewUrl: isPdf ? '' : URL.createObjectURL(file)
+      });
+    });
+    renderStockQueue();
+  }
+
+  function removeStockQueuedFile(id) {
+    const idx = stockQueuedFiles.findIndex(f => f.id === id);
+    if (idx !== -1) {
+      if (stockQueuedFiles[idx].previewUrl) URL.revokeObjectURL(stockQueuedFiles[idx].previewUrl);
+      stockQueuedFiles.splice(idx, 1);
+    }
+    renderStockQueue();
+  }
+
+  function clearStockQueue() {
+    stockQueuedFiles.forEach(f => { if (f.previewUrl) URL.revokeObjectURL(f.previewUrl); });
+    stockQueuedFiles = [];
+    renderStockQueue();
+    setStockStatus('');
+  }
+
+  function normalizeScannedStockItems(rawItems) {
+    return (Array.isArray(rawItems) ? rawItems : []).map(it => {
+      const size1 = it.size1 != null && String(it.size1).trim() !== '' ? String(it.size1).trim() : '';
+      const size2 = it.size2 != null && String(it.size2).trim() !== '' ? String(it.size2).trim() : '';
+      const pcs = it.pcs != null && String(it.pcs).trim() !== '' ? String(it.pcs).trim() : '';
+      const per = normalizeUnitName(it.per || it.unit || 'pcs');
+      let qty = toNum(it.qty);
+      if (qty <= 0 && size1 && size2) qty = Math.round(toNum(size1) * toNum(size2) * (toNum(pcs) || 1) * 100) / 100;
+      if (qty <= 0) qty = 1;
+      const rate = toNum(it.rate);
+      return {
+        desc: String(it.desc || it.name || it.description || '').trim(),
+        per,
+        size1,
+        size2,
+        pcs,
+        qty,
+        rate
+      };
+    }).filter(x => x.desc.length > 0);
+  }
+
+  async function runStockScan(mode) {
+    if (!stockQueuedFiles.length) {
+      alert('Please upload or capture at least one stock book/list photo or PDF first.');
+      return;
+    }
+    if (envLoadPromise) {
+      try { await envLoadPromise; } catch (_) {}
+    }
+    const settings = loadSettings();
+    const pid = PROVIDERS[settings.aiProvider] ? settings.aiProvider : 'groq';
+    const meta = PROVIDERS[pid];
+    if (mode === 'api') {
+      const pCfg = (settings.providers && settings.providers[pid]) || {};
+      const hasGroqProxy = pid === 'groq' && !!getWorkerProxyUrl();
+      const missingKey = !pCfg.apiKey && !hasGroqProxy;
+      const missingEndpoint = meta.needsEndpoint && !pCfg.endpoint;
+      if (missingKey || missingEndpoint) {
+        const banner = document.getElementById('stock-scan-status');
+        setStockStatus(`${meta.label} is not configured yet. Configure your AI provider and API key in Settings.`, false, true);
+        if (banner && typeof switchView === 'function') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-secondary btn-sm';
+          btn.style.marginLeft = '10px';
+          btn.textContent = 'Open Settings';
+          btn.onclick = () => {
+            if (typeof closeInventoryModal === 'function') closeInventoryModal();
+            switchView('settings');
+          };
+          banner.appendChild(btn);
+        }
+        return;
+      }
+    }
+
+    const extracted = [];
+    try {
+      if (mode === 'api') {
+        const prompt = buildStockExtractionPrompt();
+        for (let i = 0; i < stockQueuedFiles.length; i++) {
+          const q = stockQueuedFiles[i];
+          setStockStatus(`Scanning stock page (${i + 1}/${stockQueuedFiles.length}): ${q.name} via ${meta.label}...`, true, false);
+          const urls = await fileToPageDataUrls(q);
+          const raw = await callSelectedAiProvider(urls, settings, prompt);
+          extracted.push(...normalizeScannedStockItems(raw && raw.items));
+        }
+      } else {
+        const serverOnline = await checkPaddleHealth();
+        if (serverOnline) {
+          setStockStatus(`Scanning ${stockQueuedFiles.length} stock page(s) via Local PaddleOCR...`, true, false);
+          const payloadFiles = [];
+          for (const q of stockQueuedFiles) {
+            payloadFiles.push({ name: q.name, mimeType: q.mimeType, dataBase64: await readFileAsBase64(q.file) });
+          }
+          const resp = await fetch(settings.paddleUrl.replace(/\/$/, '') + '/ocr/parse', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ files: payloadFiles, companyHint: getCompanyHint(), combineAsSingle: false })
+          });
+          const data = await resp.json();
+          if (!resp.ok) throw new Error(data.error || 'Local PaddleOCR failed');
+          (data.results || []).forEach(r => extracted.push(...normalizeScannedStockItems((r.items && r.items.length) ? r.items : parseStockFromText(r.rawText || ''))));
+        } else {
+          setStockStatus('Local PaddleOCR offline — running in-browser OCR on stock page(s)...', true, false);
+          const Tesseract = await ensureTesseract();
+          for (let i = 0; i < stockQueuedFiles.length; i++) {
+            const q = stockQueuedFiles[i];
+            setStockStatus(`Browser OCR (${i + 1}/${stockQueuedFiles.length}): ${q.name}...`, true, false);
+            const urls = await fileToPageDataUrls(q);
+            let txt = '';
+            for (const u of urls) {
+              const prep = await enhanceImageForOcr(u);
+              const res = await Tesseract.recognize(prep, 'eng', { preserve_interword_spaces: '1' });
+              txt += '\n' + (res && res.data ? res.data.text : '');
+            }
+            extracted.push(...normalizeScannedStockItems(parseStockFromText(txt)));
+          }
+        }
+      }
+
+      if (!extracted.length) {
+        setStockStatus('No stock items were detected. Try a clearer photo or enter items manually.', false, true);
+        return;
+      }
+
+      const container = document.getElementById('stock-items-container');
+      if (container && typeof addStockItemRow === 'function') {
+        // Remove blank untouched placeholder rows before appending extracted stock items
+        Array.from(container.querySelectorAll('.item-card')).forEach(row => {
+          const d = row.querySelector('.stock-item-desc')?.value.trim();
+          const q = parseFloat(row.querySelector('.stock-item-qty')?.value) || 0;
+          const r = parseFloat(row.querySelector('.stock-item-rate')?.value) || 0;
+          if (!d && q === 0 && r === 0) row.remove();
+        });
+        extracted.forEach(it => {
+          addStockItemRow(it.desc, it.per, it.size1, it.size2, it.pcs, it.qty, it.rate, true);
+        });
+        if (typeof calcStockBatchTotals === 'function') calcStockBatchTotals();
+      }
+      clearStockQueue();
+      setStockEntryMode('manual');
+      if (typeof showToast === 'function') showToast(`Added ${extracted.length} stock item(s) from scan — review & click Save Stock`);
+    } catch (err) {
+      setStockStatus((err && err.message) || 'Stock scan failed. Please check the image or AI settings.', false, true);
+    }
   }
 
   // Resilient invoice text parser for browser OCR & noisy invoice layouts
@@ -2061,14 +2318,19 @@
   window.InvoiceScanner = {
     setCreateEntryMode,
     setPurchaseEntryMode,
+    setStockEntryMode,
     openUploadWorkspace,
     addFiles,
+    addStockFiles,
     removeQueuedFile,
+    removeStockQueuedFile,
     clearQueue,
+    clearStockQueue,
     openCameraCapture,
     closeCameraCapture,
     snapCameraPhoto,
     runScan,
+    runStockScan,
     updateField,
     updateItem,
     addItem,
