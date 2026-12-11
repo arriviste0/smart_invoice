@@ -2,6 +2,7 @@
 CREATE TABLE IF NOT EXISTS devices (
   device_id TEXT PRIMARY KEY,
   status TEXT NOT NULL CHECK(status IN ('pending', 'active', 'revoked')),
+  role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'developer')),
   platform TEXT NOT NULL DEFAULT '',
   app_version TEXT NOT NULL DEFAULT '',
   first_seen TEXT NOT NULL,

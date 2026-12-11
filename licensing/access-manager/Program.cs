@@ -48,11 +48,12 @@ internal sealed class AccessManagerForm : Form
         saveUrl.Click += (_, _) => SaveUrl();
         top.Controls.Add(saveUrl, 2, 1);
 
-        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Device code", DataPropertyName = nameof(Device.DeviceId), Width = 315 });
-        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Status", DataPropertyName = nameof(Device.Status), Width = 80 });
-        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Platform", DataPropertyName = nameof(Device.Platform), Width = 110 });
-        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "App", DataPropertyName = nameof(Device.AppVersion), Width = 65 });
-        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Requested", DataPropertyName = nameof(Device.FirstSeen), Width = 145 });
+        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Device code", DataPropertyName = nameof(Device.DeviceId), Width = 300 });
+        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Status", DataPropertyName = nameof(Device.Status), Width = 75 });
+        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Role", DataPropertyName = nameof(Device.Role), Width = 85 });
+        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Platform", DataPropertyName = nameof(Device.Platform), Width = 105 });
+        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "App", DataPropertyName = nameof(Device.AppVersion), Width = 60 });
+        devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Requested", DataPropertyName = nameof(Device.FirstSeen), Width = 140 });
         devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Last check", DataPropertyName = nameof(Device.LastSeen), AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
 
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(12), FlowDirection = FlowDirection.LeftToRight };
@@ -60,10 +61,16 @@ internal sealed class AccessManagerForm : Form
         approve.Click += async (_, _) => await ChangeSelected("approve", "approve");
         var revoke = new Button { Text = "Block selected", AutoSize = true };
         revoke.Click += async (_, _) => await ChangeSelected("revoke", "block");
+        var makeDev = new Button { Text = "Set Developer", AutoSize = true };
+        makeDev.Click += async (_, _) => await ChangeSelected("developer", "grant Developer AI access to");
+        var makeUser = new Button { Text = "Set Standard User", AutoSize = true };
+        makeUser.Click += async (_, _) => await ChangeSelected("user", "set Standard User role on");
         var remove = new Button { Text = "Remove selected", AutoSize = true };
         remove.Click += async (_, _) => await RemoveSelected();
         bottom.Controls.Add(approve);
         bottom.Controls.Add(revoke);
+        bottom.Controls.Add(makeDev);
+        bottom.Controls.Add(makeUser);
         bottom.Controls.Add(remove);
         bottom.Controls.Add(new Label { Width = 24 });
         bottom.Controls.Add(status);
@@ -179,6 +186,7 @@ internal sealed class AccessManagerForm : Form
     {
         public string DeviceId { get; set; } = "";
         public string Status { get; set; } = "";
+        public string Role { get; set; } = "user";
         public string Platform { get; set; } = "";
         public string AppVersion { get; set; } = "";
         public string FirstSeen { get; set; } = "";

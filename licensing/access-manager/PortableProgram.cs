@@ -55,11 +55,12 @@ namespace VyaparAccessManagerPortable
             loadToken.Click += delegate { LoadLocalToken(true); };
             top.Controls.Add(loadToken, 2, 1);
 
-            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Device code", DataPropertyName = "DeviceId", Width = 315 });
-            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Status", DataPropertyName = "Status", Width = 80 });
-            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Platform", DataPropertyName = "Platform", Width = 110 });
-            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "App", DataPropertyName = "AppVersion", Width = 65 });
-            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Requested", DataPropertyName = "FirstSeen", Width = 145 });
+            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Device code", DataPropertyName = "DeviceId", Width = 300 });
+            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Status", DataPropertyName = "Status", Width = 75 });
+            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Role", DataPropertyName = "Role", Width = 85 });
+            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Platform", DataPropertyName = "Platform", Width = 105 });
+            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "App", DataPropertyName = "AppVersion", Width = 60 });
+            devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Requested", DataPropertyName = "FirstSeen", Width = 140 });
             devices.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Last check", DataPropertyName = "LastSeen", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
 
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(12), FlowDirection = FlowDirection.LeftToRight };
@@ -67,10 +68,16 @@ namespace VyaparAccessManagerPortable
             approve.Click += async delegate { await ChangeSelected("approve", "approve"); };
             var revoke = new Button { Text = "Block selected", AutoSize = true };
             revoke.Click += async delegate { await ChangeSelected("revoke", "block"); };
+            var makeDev = new Button { Text = "Set Developer", AutoSize = true };
+            makeDev.Click += async delegate { await ChangeSelected("developer", "grant Developer AI access to"); };
+            var makeUser = new Button { Text = "Set Standard User", AutoSize = true };
+            makeUser.Click += async delegate { await ChangeSelected("user", "set Standard User role on"); };
             var remove = new Button { Text = "Remove selected", AutoSize = true };
             remove.Click += async delegate { await RemoveSelected(); };
             bottom.Controls.Add(approve);
             bottom.Controls.Add(revoke);
+            bottom.Controls.Add(makeDev);
+            bottom.Controls.Add(makeUser);
             bottom.Controls.Add(remove);
             bottom.Controls.Add(new Label { Width = 24 });
             bottom.Controls.Add(status);
@@ -217,6 +224,7 @@ namespace VyaparAccessManagerPortable
         {
             public string DeviceId { get; set; }
             public string Status { get; set; }
+            public string Role { get; set; }
             public string Platform { get; set; }
             public string AppVersion { get; set; }
             public string FirstSeen { get; set; }

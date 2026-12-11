@@ -22,32 +22,47 @@ function graceUntil(days) {
   return date.toISOString();
 }
 
+let roleColumnReady = false;
+async function ensureRoleColumn(db) {
+  if (roleColumnReady) return;
+  try {
+    await db.prepare('SELECT role FROM devices LIMIT 1').first();
+  } catch (_) {
+    try {
+      await db.prepare("ALTER TABLE devices ADD COLUMN role TEXT NOT NULL DEFAULT 'user'").run();
+    } catch (_) {}
+  }
+  roleColumnReady = true;
+}
+
 async function clientRequest(request, env) {
   let body;
   try { body = await request.json(); } catch (_) { return json({ error: 'Invalid JSON.' }, 400); }
   if (!isValidDeviceId(body.deviceId)) return json({ error: 'Invalid device code.' }, 400);
+  await ensureRoleColumn(env.DB);
   const now = new Date().toISOString();
   const deviceId = body.deviceId;
   const platform = clean(body.platform, 40);
   const version = clean(body.appVersion, 30);
-  let record = await env.DB.prepare('SELECT device_id, status FROM devices WHERE device_id = ?').bind(deviceId).first();
+  let record = await env.DB.prepare('SELECT device_id, status, role FROM devices WHERE device_id = ?').bind(deviceId).first();
   if (!record) {
-    await env.DB.prepare('INSERT INTO devices (device_id, status, platform, app_version, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)')
+    await env.DB.prepare("INSERT INTO devices (device_id, status, role, platform, app_version, first_seen, last_seen) VALUES (?, ?, 'user', ?, ?, ?, ?)")
       .bind(deviceId, 'pending', platform, version, now, now).run();
-    record = { device_id: deviceId, status: 'pending' };
+    record = { device_id: deviceId, status: 'pending', role: 'user' };
   } else {
     await env.DB.prepare('UPDATE devices SET last_seen = ?, platform = ?, app_version = ? WHERE device_id = ?')
       .bind(now, platform, version, deviceId).run();
   }
-  const result = { status: record.status };
+  const result = { status: record.status, role: record.role === 'developer' ? 'developer' : 'user' };
   if (record.status === 'active') result.offlineUntil = graceUntil(Math.max(1, Math.min(90, Number(env.OFFLINE_GRACE_DAYS || 30))));
   return json(result);
 }
 
 async function adminRequest(request, env, path) {
   if (!authorized(request, env)) return json({ error: 'Unauthorized.' }, 401);
+  await ensureRoleColumn(env.DB);
   if (request.method === 'GET' && path === '/v1/admin/devices') {
-    const { results } = await env.DB.prepare('SELECT device_id AS deviceId, status, platform, app_version AS appVersion, first_seen AS firstSeen, last_seen AS lastSeen, approved_at AS approvedAt, revoked_at AS revokedAt FROM devices ORDER BY last_seen DESC').all();
+    const { results } = await env.DB.prepare("SELECT device_id AS deviceId, status, COALESCE(role, 'user') AS role, platform, app_version AS appVersion, first_seen AS firstSeen, last_seen AS lastSeen, approved_at AS approvedAt, revoked_at AS revokedAt FROM devices ORDER BY last_seen DESC").all();
     return json({ devices: results || [] });
   }
   const match = path.match(/^\/v1\/admin\/devices\/([A-Za-z0-9_-]+)\/(approve|revoke)$/);
@@ -60,6 +75,15 @@ async function adminRequest(request, env, path) {
     const changed = await env.DB.prepare(`UPDATE devices SET status = ?, ${column} = ? WHERE device_id = ?`).bind(status, now, deviceId).run();
     if (!changed.meta.changes) return json({ error: 'Device not found.' }, 404);
     return json({ status });
+  }
+  const roleMatch = path.match(/^\/v1\/admin\/devices\/([A-Za-z0-9_-]+)\/(developer|user)$/);
+  if (roleMatch && request.method === 'POST') {
+    const deviceId = decodeURIComponent(roleMatch[1]);
+    if (!isValidDeviceId(deviceId)) return json({ error: 'Invalid device code.' }, 400);
+    const role = roleMatch[2] === 'developer' ? 'developer' : 'user';
+    const changed = await env.DB.prepare('UPDATE devices SET role = ? WHERE device_id = ?').bind(role, deviceId).run();
+    if (!changed.meta.changes) return json({ error: 'Device not found.' }, 404);
+    return json({ role });
   }
   const remove = path.match(/^\/v1\/admin\/devices\/([A-Za-z0-9_-]+)$/);
   if (remove && request.method === 'DELETE') {

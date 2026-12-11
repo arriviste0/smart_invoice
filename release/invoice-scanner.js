@@ -312,7 +312,32 @@
     return appliedKeys;
   }
 
+  function isDeveloperUnlocked() {
+    return !!(window.LicenseGate && typeof window.LicenseGate.isDeveloper === 'function' && window.LicenseGate.isDeveloper());
+  }
+
+  function syncAiLockState() {
+    const dev = isDeveloperUnlocked();
+    const lockedBox = document.getElementById('ai-settings-locked-box');
+    const unlockedBody = document.getElementById('ai-settings-unlocked-body');
+    const envActions = document.getElementById('ai-settings-env-actions');
+    const devCodeEl = document.getElementById('ai-lock-device-code');
+    if (lockedBox) lockedBox.style.display = dev ? 'none' : 'block';
+    if (unlockedBody) unlockedBody.style.display = dev ? 'block' : 'none';
+    if (envActions) envActions.style.display = dev ? 'flex' : 'none';
+    if (!dev && devCodeEl && window.LicenseGate && typeof window.LicenseGate.getDeviceId === 'function') {
+      window.LicenseGate.getDeviceId().then(id => {
+        if (devCodeEl && id) devCodeEl.textContent = id;
+      }).catch(() => {});
+    }
+    if (dev) syncSettingsInputs();
+  }
+
   async function importEnvFile(file) {
+    if (!isDeveloperUnlocked()) {
+      alert('Only accessed by admin — contact developer to unlock AI settings.');
+      return;
+    }
     if (!file) return;
     const text = await file.text();
     const applied = applyEnvObject(parseEnvText(text));
@@ -355,6 +380,10 @@
   }
 
   function saveOcrSettingsFromForm() {
+    if (!isDeveloperUnlocked()) {
+      alert('Only accessed by admin — contact developer to unlock AI settings.');
+      return;
+    }
     const provEl = document.getElementById('cfg_ai_provider');
     const keyEl = document.getElementById('cfg_ai_api_key');
     const modEl = document.getElementById('cfg_ai_model');
@@ -468,6 +497,30 @@
     if (typeof initDefaultForm === 'function') initDefaultForm();
     if (typeof switchView === 'function') switchView('create');
     setCreateEntryMode('upload', context);
+  }
+
+  function openUploadChoiceModal() {
+    const modal = document.getElementById('upload-type-modal');
+    if (modal) {
+      modal.classList.add('active');
+      return;
+    }
+    openUploadWorkspace('auto');
+  }
+
+  function closeUploadChoiceModal() {
+    const modal = document.getElementById('upload-type-modal');
+    if (modal) modal.classList.remove('active');
+  }
+
+  function chooseUploadType(type) {
+    closeUploadChoiceModal();
+    if (type === 'purchase') {
+      if (typeof openPurchaseModal === 'function') openPurchaseModal(null);
+      setPurchaseEntryMode('upload');
+      return;
+    }
+    openUploadWorkspace('sale');
   }
 
   async function checkPaddleHealth() {
@@ -1046,7 +1099,7 @@
     } else {
       const proxyUrl = getWorkerProxyUrl();
       if (!proxyUrl || !window.LicenseGate || typeof window.LicenseGate.getDeviceId !== 'function') {
-        throw new Error('Groq API key is missing. Add it in Settings → Invoice Scanner & AI Settings.');
+        throw new Error('AI scanning is not configured. Contact the developer/administrator.');
       }
       const deviceId = await window.LicenseGate.getDeviceId();
       resp = await fetch(proxyUrl, {
@@ -1056,9 +1109,9 @@
       });
     }
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error((json.error && (json.error.message || json.error)) || `Groq API error (${resp.status})`);
+    if (!resp.ok) throw new Error((json.error && (json.error.message || json.error)) || `AI service error (${resp.status})`);
     const outText = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
-    if (!outText) throw new Error('Groq returned an empty response.');
+    if (!outText) throw new Error('AI returned an empty response.');
     return parseAiJsonResponse(outText);
   }
 
@@ -1073,9 +1126,9 @@
       body: JSON.stringify({ model, temperature: 0.1, response_format: { type: 'json_object' }, messages: [{ role: 'user', content }] })
     });
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error((json.error && json.error.message) || `OpenAI API error (${resp.status})`);
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `AI service error (${resp.status})`);
     const outText = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
-    if (!outText) throw new Error('ChatGPT returned an empty response.');
+    if (!outText) throw new Error('AI returned an empty response.');
     return parseAiJsonResponse(outText);
   }
 
@@ -1093,9 +1146,9 @@
       body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.1, responseMimeType: 'application/json' } })
     });
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error((json.error && json.error.message) || `Gemini API error (${resp.status})`);
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `AI service error (${resp.status})`);
     const outText = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts && json.candidates[0].content.parts[0] && json.candidates[0].content.parts[0].text;
-    if (!outText) throw new Error('Gemini returned an empty response.');
+    if (!outText) throw new Error('AI returned an empty response.');
     return parseAiJsonResponse(outText);
   }
 
@@ -1120,9 +1173,9 @@
       body: JSON.stringify({ model, max_tokens: 2048, temperature: 0.1, messages: [{ role: 'user', content }] })
     });
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error((json.error && json.error.message) || `Claude API error (${resp.status})`);
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `AI service error (${resp.status})`);
     const textBlock = Array.isArray(json.content) ? json.content.find(b => b.type === 'text') : null;
-    if (!textBlock || !textBlock.text) throw new Error('Claude returned an empty response.');
+    if (!textBlock || !textBlock.text) throw new Error('AI returned an empty response.');
     return parseAiJsonResponse(textBlock.text);
   }
 
@@ -1132,7 +1185,7 @@
       return parseInvoiceFromText(extraText);
     }
     const endpoint = (pCfg.endpoint || '').trim();
-    if (!endpoint) throw new Error('Document AI Processor URL is missing. Add it in Settings.');
+    if (!endpoint) throw new Error('AI processor URL is missing. Contact the developer/administrator.');
     const { mimeType, base64 } = splitDataUrl(dataUrls[0]);
     const token = (pCfg.apiKey || '').trim();
     const isBearer = token && !/^AIza/i.test(token);
@@ -1146,7 +1199,7 @@
       body: JSON.stringify({ rawDocument: { content: base64, mimeType } })
     });
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error((json.error && json.error.message) || `Document AI error (${resp.status})`);
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `AI service error (${resp.status})`);
     const doc = json.document || {};
     const fallback = parseInvoiceFromText(doc.text || '');
     const entities = Array.isArray(doc.entities) ? doc.entities : [];
@@ -1403,8 +1456,8 @@
       const missingEndpoint = meta.needsEndpoint && !pCfg.endpoint;
       if (missingKey || missingEndpoint) {
         const banner = document.getElementById('stock-scan-status');
-        setStockStatus(`${meta.label} is not configured yet. Configure your AI provider and API key in Settings.`, false, true);
-        if (banner && typeof switchView === 'function') {
+        setStockStatus('AI scanning is not configured yet. Contact the developer/administrator.', false, true);
+        if (banner && typeof switchView === 'function' && isDeveloperUnlocked()) {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'btn btn-secondary btn-sm';
@@ -1426,7 +1479,7 @@
         const prompt = buildStockExtractionPrompt();
         for (let i = 0; i < stockQueuedFiles.length; i++) {
           const q = stockQueuedFiles[i];
-          setStockStatus(`Scanning stock file (${i + 1}/${stockQueuedFiles.length}): ${q.name} via ${meta.label}...`, true, false);
+          setStockStatus(`Scanning stock file (${i + 1}/${stockQueuedFiles.length}): ${q.name} via AI...`, true, false);
           const docInput = await extractDocumentInputs(q);
           const raw = await callSelectedAiProvider(docInput, settings, prompt);
           extracted.push(...normalizeScannedStockItems(raw && raw.items));
@@ -1806,8 +1859,8 @@
       const missingEndpoint = meta.needsEndpoint && !pCfg.endpoint;
       if (missingKey || missingEndpoint) {
         const banner = document.getElementById('scan-status-banner');
-        setStatus(`${meta.label} is not configured yet. Configure your AI provider and API key in Settings.`, false, true);
-        if (banner && typeof switchView === 'function') {
+        setStatus('AI scanning is not configured yet. Contact the developer/administrator.', false, true);
+        if (banner && typeof switchView === 'function' && isDeveloperUnlocked()) {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'btn btn-secondary btn-sm';
@@ -1825,10 +1878,8 @@
 
     try {
       if (mode === 'api') {
-        const pid = PROVIDERS[settings.aiProvider] ? settings.aiProvider : 'groq';
-        const meta = PROVIDERS[pid];
-        lastEngineUsed = meta.label;
-        setStatus(`Scanning ${queuedFiles.length} document(s) via ${meta.label}...`, true, false);
+        lastEngineUsed = 'AI';
+        setStatus(`Scanning ${queuedFiles.length} document(s) via AI...`, true, false);
         if (combine) {
           const allUrls = [];
           const allTexts = [];
@@ -1842,13 +1893,13 @@
         } else {
           for (let i = 0; i < queuedFiles.length; i++) {
             const q = queuedFiles[i];
-            setStatus(`Scanning (${i + 1}/${queuedFiles.length}): ${q.name} via ${meta.label}...`, true, false);
+            setStatus(`Scanning (${i + 1}/${queuedFiles.length}): ${q.name} via AI...`, true, false);
             const docInput = await extractDocumentInputs(q);
             const raw = await callSelectedAiProvider(docInput, settings);
             scannedInvoices.push(normalizeParsedInvoice(raw, [q.name]));
           }
         }
-        setStatus(`Scanned ${scannedInvoices.length} invoice(s) via ${meta.label}. Review and approve or cancel below.`, false, false);
+        setStatus(`Scanned ${scannedInvoices.length} invoice(s) via AI. Review and approve or cancel below.`, false, false);
       } else {
         // Local PaddleOCR mode
         const serverOnline = await checkPaddleHealth();
@@ -2576,6 +2627,10 @@
     setPurchaseEntryMode,
     setStockEntryMode,
     openUploadWorkspace,
+    openUploadChoiceModal,
+    closeUploadChoiceModal,
+    chooseUploadType,
+    syncAiLockState,
     addFiles,
     addStockFiles,
     removeQueuedFile,

@@ -3150,7 +3150,7 @@ window.VYAPAR_LICENSE_CONFIG = {
           <div class="dash-sub">Sales, collections &amp; stock overview</div>
         </div>
         <div class="dashboard-header-actions" style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <button type="button" class="btn btn-primary btn-sm" onclick="InvoiceScanner.openUploadWorkspace('auto')">
+          <button type="button" class="btn btn-primary btn-sm" onclick="InvoiceScanner.openUploadChoiceModal()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             Upload Bills
           </button>
@@ -3700,11 +3700,27 @@ window.VYAPAR_LICENSE_CONFIG = {
           <div class="card" style="margin-top: 16px;">
             <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
               <span>Invoice Scanner &amp; AI Settings</span>
-              <div>
+              <div id="ai-settings-env-actions" style="display:none;">
                 <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 10px;font-size:0.76rem;" onclick="document.getElementById('scan-env-file-input').click()">Load .env</button>
                 <input type="file" id="scan-env-file-input" accept=".env,.txt,text/plain" style="display:none;" onchange="if(this.files[0]) InvoiceScanner.importEnvFile(this.files[0]); this.value='';">
               </div>
             </div>
+            <div id="ai-settings-locked-box" style="padding:14px 16px;border-radius:10px;border:1px dashed #cbd5e1;background:#f8fafc;">
+              <div style="display:flex;align-items:flex-start;gap:10px;">
+                <span style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:8px;background:#fee2e2;color:#b91c1c;flex-shrink:0;font-weight:800;">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                </span>
+                <div style="flex:1;min-width:0;">
+                  <div style="font-weight:700;color:#0f172a;font-size:0.88rem;">Only accessed by admin &mdash; contact developer</div>
+                  <div style="font-size:0.78rem;color:#64748b;margin-top:3px;">AI settings are locked on this device. Share your Device Code with the developer to unlock.</div>
+                  <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <code id="ai-lock-device-code" style="font-size:0.75rem;background:#e2e8f0;color:#0f172a;padding:4px 8px;border-radius:6px;word-break:break-all;">--</code>
+                    <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 10px;font-size:0.75rem;" onclick="if(window.LicenseGate&&LicenseGate.refreshRole){LicenseGate.refreshRole().then(()=>{if(window.InvoiceScanner&&InvoiceScanner.syncAiLockState)InvoiceScanner.syncAiLockState();});}else if(window.InvoiceScanner&&InvoiceScanner.syncAiLockState){InvoiceScanner.syncAiLockState();}">Refresh Access</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div id="ai-settings-unlocked-body" style="display:none;">
             <datalist id="ai-model-options"></datalist>
             <div class="form-grid">
               <div class="form-group">
@@ -3740,6 +3756,7 @@ window.VYAPAR_LICENSE_CONFIG = {
               </div>
             </div>
             <button type="button" class="btn btn-primary" style="margin-top: 12px;" onclick="InvoiceScanner.saveOcrSettingsFromForm()">Save Scanner Settings</button>
+            </div>
           </div>
         </div>
 
@@ -4294,6 +4311,7 @@ window.VYAPAR_LICENSE_CONFIG = {
   const FALLBACK_DEVICE_KEY = 'vyapar_install_id_v1';
   const OFFLINE_MESSAGE = 'Connect to the internet once so this device can be checked.';
   let startup = null;
+  let started = false;
 
   function isConfigured() {
     return /^https:\/\//i.test(CONFIG.SERVICE_URL || '') && !/YOUR-WORKER/i.test(CONFIG.SERVICE_URL || '');
@@ -4340,9 +4358,20 @@ window.VYAPAR_LICENSE_CONFIG = {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       deviceId: result.deviceId,
       status: result.status,
+      role: result.role === 'developer' ? 'developer' : 'user',
       offlineUntil: result.offlineUntil || null,
       checkedAt: new Date().toISOString()
     }));
+  }
+
+  let currentRole = 'user';
+  function getRole() {
+    if (currentRole === 'developer') return 'developer';
+    const cache = loadCache();
+    return (cache && cache.role === 'developer') ? 'developer' : 'user';
+  }
+  function isDeveloper() {
+    return getRole() === 'developer';
   }
 
   function clearCache() { localStorage.removeItem(STORAGE_KEY); }
@@ -4388,7 +4417,13 @@ window.VYAPAR_LICENSE_CONFIG = {
     document.documentElement.classList.remove('license-locked');
     const gate = document.getElementById('license-gate');
     if (gate) gate.setAttribute('aria-hidden', 'true');
-    if (typeof startup === 'function') startup();
+    if (!started && typeof startup === 'function') {
+      started = true;
+      startup();
+    }
+    if (window.InvoiceScanner && typeof window.InvoiceScanner.syncAiLockState === 'function') {
+      window.InvoiceScanner.syncAiLockState();
+    }
   }
 
   async function verify() {
@@ -4398,6 +4433,7 @@ window.VYAPAR_LICENSE_CONFIG = {
     const cache = loadCache();
     try {
       const result = await check(deviceId);
+      currentRole = result.role === 'developer' ? 'developer' : 'user';
       if (result.status === 'active') { unlock(); return; }
       if (result.status === 'revoked') {
         setStatus('Access removed', 'This device has been blocked. Contact the app owner if this is unexpected.', deviceId, true);
@@ -4405,7 +4441,11 @@ window.VYAPAR_LICENSE_CONFIG = {
       }
       setStatus('Approval needed', 'Send the device code below to the app owner. The app will open once it is approved.', deviceId, true);
     } catch (_) {
-      if (canUseOffline(cache, deviceId)) { unlock(); return; }
+      if (canUseOffline(cache, deviceId)) {
+        currentRole = (cache && cache.role === 'developer') ? 'developer' : 'user';
+        unlock();
+        return;
+      }
       setStatus('Activation check needed', OFFLINE_MESSAGE, deviceId, true);
     }
   }
@@ -4413,7 +4453,10 @@ window.VYAPAR_LICENSE_CONFIG = {
   window.LicenseGate = {
     start(fn) { startup = fn; verify(); },
     retry() { verify(); },
-    getDeviceId
+    refreshRole() { return verify(); },
+    getDeviceId,
+    getRole,
+    isDeveloper
   };
 }());
 
@@ -4877,6 +4920,13 @@ window.VYAPAR_LICENSE_CONFIG = {
         if (dateEl) {
           const now = new Date();
           dateEl.innerText = now.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
+        }
+      } catch (e) {}
+
+      // Initialize AI Settings Lock State based on device role
+      try {
+        if (window.InvoiceScanner && typeof InvoiceScanner.syncAiLockState === 'function') {
+          InvoiceScanner.syncAiLockState();
         }
       } catch (e) {}
 
@@ -9886,6 +9936,11 @@ window.VYAPAR_LICENSE_CONFIG = {
         renderLedgerPaymentsHistory();
         if (typeof updateLedgerKPIs === 'function') updateLedgerKPIs();
       }
+      if (viewName === 'settings') {
+        if (window.InvoiceScanner && typeof InvoiceScanner.syncAiLockState === 'function') {
+          InvoiceScanner.syncAiLockState();
+        }
+      }
       window.scrollTo(0, 0);
     }
 
@@ -10374,6 +10429,29 @@ window.VYAPAR_LICENSE_CONFIG = {
       }
     });
   </script>
+  <!-- Upload Type Choice Modal (Dashboard Upload Bills) -->
+  <div id="upload-type-modal" class="modal-overlay no-print">
+    <div class="modal-box" style="max-width:420px;">
+      <div class="modal-header">
+        <span class="modal-title">Upload Bill For</span>
+        <button type="button" class="modal-close-btn" onclick="InvoiceScanner.closeUploadChoiceModal()">&times;</button>
+      </div>
+      <p style="font-size:0.84rem;color:#475569;margin:0 0 14px 0;">Choose whether this bill is a Sales Invoice (to a Client) or a Purchase Bill (from a Supplier):</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <button type="button" class="btn btn-primary" style="padding:14px 12px;display:flex;flex-direction:column;align-items:center;gap:6px;" onclick="InvoiceScanner.chooseUploadType('sale')">
+          <span style="font-size:0.95rem;font-weight:700;">Sales Invoice</span>
+          <span style="font-size:0.72rem;opacity:0.9;font-weight:500;">Client + Deduct Stock</span>
+        </button>
+        <button type="button" class="btn btn-accent" style="padding:14px 12px;display:flex;flex-direction:column;align-items:center;gap:6px;" onclick="InvoiceScanner.chooseUploadType('purchase')">
+          <span style="font-size:0.95rem;font-weight:700;">Purchase Bill</span>
+          <span style="font-size:0.72rem;opacity:0.9;font-weight:500;">Supplier + Add Stock</span>
+        </button>
+      </div>
+      <div style="margin-top:12px;text-align:right;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="InvoiceScanner.closeUploadChoiceModal()">Cancel</button>
+      </div>
+    </div>
+  </div>
   <!-- Camera Scan Modal -->
   <div id="scan-camera-modal" class="modal-overlay">
     <div class="modal-box" style="max-width:540px;">
@@ -11544,7 +11622,32 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
     return appliedKeys;
   }
 
+  function isDeveloperUnlocked() {
+    return !!(window.LicenseGate && typeof window.LicenseGate.isDeveloper === 'function' && window.LicenseGate.isDeveloper());
+  }
+
+  function syncAiLockState() {
+    const dev = isDeveloperUnlocked();
+    const lockedBox = document.getElementById('ai-settings-locked-box');
+    const unlockedBody = document.getElementById('ai-settings-unlocked-body');
+    const envActions = document.getElementById('ai-settings-env-actions');
+    const devCodeEl = document.getElementById('ai-lock-device-code');
+    if (lockedBox) lockedBox.style.display = dev ? 'none' : 'block';
+    if (unlockedBody) unlockedBody.style.display = dev ? 'block' : 'none';
+    if (envActions) envActions.style.display = dev ? 'flex' : 'none';
+    if (!dev && devCodeEl && window.LicenseGate && typeof window.LicenseGate.getDeviceId === 'function') {
+      window.LicenseGate.getDeviceId().then(id => {
+        if (devCodeEl && id) devCodeEl.textContent = id;
+      }).catch(() => {});
+    }
+    if (dev) syncSettingsInputs();
+  }
+
   async function importEnvFile(file) {
+    if (!isDeveloperUnlocked()) {
+      alert('Only accessed by admin — contact developer to unlock AI settings.');
+      return;
+    }
     if (!file) return;
     const text = await file.text();
     const applied = applyEnvObject(parseEnvText(text));
@@ -11587,6 +11690,10 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
   }
 
   function saveOcrSettingsFromForm() {
+    if (!isDeveloperUnlocked()) {
+      alert('Only accessed by admin — contact developer to unlock AI settings.');
+      return;
+    }
     const provEl = document.getElementById('cfg_ai_provider');
     const keyEl = document.getElementById('cfg_ai_api_key');
     const modEl = document.getElementById('cfg_ai_model');
@@ -11700,6 +11807,30 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
     if (typeof initDefaultForm === 'function') initDefaultForm();
     if (typeof switchView === 'function') switchView('create');
     setCreateEntryMode('upload', context);
+  }
+
+  function openUploadChoiceModal() {
+    const modal = document.getElementById('upload-type-modal');
+    if (modal) {
+      modal.classList.add('active');
+      return;
+    }
+    openUploadWorkspace('auto');
+  }
+
+  function closeUploadChoiceModal() {
+    const modal = document.getElementById('upload-type-modal');
+    if (modal) modal.classList.remove('active');
+  }
+
+  function chooseUploadType(type) {
+    closeUploadChoiceModal();
+    if (type === 'purchase') {
+      if (typeof openPurchaseModal === 'function') openPurchaseModal(null);
+      setPurchaseEntryMode('upload');
+      return;
+    }
+    openUploadWorkspace('sale');
   }
 
   async function checkPaddleHealth() {
@@ -12278,7 +12409,7 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
     } else {
       const proxyUrl = getWorkerProxyUrl();
       if (!proxyUrl || !window.LicenseGate || typeof window.LicenseGate.getDeviceId !== 'function') {
-        throw new Error('Groq API key is missing. Add it in Settings → Invoice Scanner & AI Settings.');
+        throw new Error('AI scanning is not configured. Contact the developer/administrator.');
       }
       const deviceId = await window.LicenseGate.getDeviceId();
       resp = await fetch(proxyUrl, {
@@ -12288,9 +12419,9 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       });
     }
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error((json.error && (json.error.message || json.error)) || `Groq API error (${resp.status})`);
+    if (!resp.ok) throw new Error((json.error && (json.error.message || json.error)) || `AI service error (${resp.status})`);
     const outText = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
-    if (!outText) throw new Error('Groq returned an empty response.');
+    if (!outText) throw new Error('AI returned an empty response.');
     return parseAiJsonResponse(outText);
   }
 
@@ -12305,9 +12436,9 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       body: JSON.stringify({ model, temperature: 0.1, response_format: { type: 'json_object' }, messages: [{ role: 'user', content }] })
     });
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error((json.error && json.error.message) || `OpenAI API error (${resp.status})`);
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `AI service error (${resp.status})`);
     const outText = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
-    if (!outText) throw new Error('ChatGPT returned an empty response.');
+    if (!outText) throw new Error('AI returned an empty response.');
     return parseAiJsonResponse(outText);
   }
 
@@ -12325,9 +12456,9 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.1, responseMimeType: 'application/json' } })
     });
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error((json.error && json.error.message) || `Gemini API error (${resp.status})`);
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `AI service error (${resp.status})`);
     const outText = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts && json.candidates[0].content.parts[0] && json.candidates[0].content.parts[0].text;
-    if (!outText) throw new Error('Gemini returned an empty response.');
+    if (!outText) throw new Error('AI returned an empty response.');
     return parseAiJsonResponse(outText);
   }
 
@@ -12352,9 +12483,9 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       body: JSON.stringify({ model, max_tokens: 2048, temperature: 0.1, messages: [{ role: 'user', content }] })
     });
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error((json.error && json.error.message) || `Claude API error (${resp.status})`);
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `AI service error (${resp.status})`);
     const textBlock = Array.isArray(json.content) ? json.content.find(b => b.type === 'text') : null;
-    if (!textBlock || !textBlock.text) throw new Error('Claude returned an empty response.');
+    if (!textBlock || !textBlock.text) throw new Error('AI returned an empty response.');
     return parseAiJsonResponse(textBlock.text);
   }
 
@@ -12364,7 +12495,7 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       return parseInvoiceFromText(extraText);
     }
     const endpoint = (pCfg.endpoint || '').trim();
-    if (!endpoint) throw new Error('Document AI Processor URL is missing. Add it in Settings.');
+    if (!endpoint) throw new Error('AI processor URL is missing. Contact the developer/administrator.');
     const { mimeType, base64 } = splitDataUrl(dataUrls[0]);
     const token = (pCfg.apiKey || '').trim();
     const isBearer = token && !/^AIza/i.test(token);
@@ -12378,7 +12509,7 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       body: JSON.stringify({ rawDocument: { content: base64, mimeType } })
     });
     const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error((json.error && json.error.message) || `Document AI error (${resp.status})`);
+    if (!resp.ok) throw new Error((json.error && json.error.message) || `AI service error (${resp.status})`);
     const doc = json.document || {};
     const fallback = parseInvoiceFromText(doc.text || '');
     const entities = Array.isArray(doc.entities) ? doc.entities : [];
@@ -12635,8 +12766,8 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       const missingEndpoint = meta.needsEndpoint && !pCfg.endpoint;
       if (missingKey || missingEndpoint) {
         const banner = document.getElementById('stock-scan-status');
-        setStockStatus(`${meta.label} is not configured yet. Configure your AI provider and API key in Settings.`, false, true);
-        if (banner && typeof switchView === 'function') {
+        setStockStatus('AI scanning is not configured yet. Contact the developer/administrator.', false, true);
+        if (banner && typeof switchView === 'function' && isDeveloperUnlocked()) {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'btn btn-secondary btn-sm';
@@ -12658,7 +12789,7 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
         const prompt = buildStockExtractionPrompt();
         for (let i = 0; i < stockQueuedFiles.length; i++) {
           const q = stockQueuedFiles[i];
-          setStockStatus(`Scanning stock file (${i + 1}/${stockQueuedFiles.length}): ${q.name} via ${meta.label}...`, true, false);
+          setStockStatus(`Scanning stock file (${i + 1}/${stockQueuedFiles.length}): ${q.name} via AI...`, true, false);
           const docInput = await extractDocumentInputs(q);
           const raw = await callSelectedAiProvider(docInput, settings, prompt);
           extracted.push(...normalizeScannedStockItems(raw && raw.items));
@@ -13038,8 +13169,8 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       const missingEndpoint = meta.needsEndpoint && !pCfg.endpoint;
       if (missingKey || missingEndpoint) {
         const banner = document.getElementById('scan-status-banner');
-        setStatus(`${meta.label} is not configured yet. Configure your AI provider and API key in Settings.`, false, true);
-        if (banner && typeof switchView === 'function') {
+        setStatus('AI scanning is not configured yet. Contact the developer/administrator.', false, true);
+        if (banner && typeof switchView === 'function' && isDeveloperUnlocked()) {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'btn btn-secondary btn-sm';
@@ -13057,10 +13188,8 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
 
     try {
       if (mode === 'api') {
-        const pid = PROVIDERS[settings.aiProvider] ? settings.aiProvider : 'groq';
-        const meta = PROVIDERS[pid];
-        lastEngineUsed = meta.label;
-        setStatus(`Scanning ${queuedFiles.length} document(s) via ${meta.label}...`, true, false);
+        lastEngineUsed = 'AI';
+        setStatus(`Scanning ${queuedFiles.length} document(s) via AI...`, true, false);
         if (combine) {
           const allUrls = [];
           const allTexts = [];
@@ -13074,13 +13203,13 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
         } else {
           for (let i = 0; i < queuedFiles.length; i++) {
             const q = queuedFiles[i];
-            setStatus(`Scanning (${i + 1}/${queuedFiles.length}): ${q.name} via ${meta.label}...`, true, false);
+            setStatus(`Scanning (${i + 1}/${queuedFiles.length}): ${q.name} via AI...`, true, false);
             const docInput = await extractDocumentInputs(q);
             const raw = await callSelectedAiProvider(docInput, settings);
             scannedInvoices.push(normalizeParsedInvoice(raw, [q.name]));
           }
         }
-        setStatus(`Scanned ${scannedInvoices.length} invoice(s) via ${meta.label}. Review and approve or cancel below.`, false, false);
+        setStatus(`Scanned ${scannedInvoices.length} invoice(s) via AI. Review and approve or cancel below.`, false, false);
       } else {
         // Local PaddleOCR mode
         const serverOnline = await checkPaddleHealth();
@@ -13808,6 +13937,10 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
     setPurchaseEntryMode,
     setStockEntryMode,
     openUploadWorkspace,
+    openUploadChoiceModal,
+    closeUploadChoiceModal,
+    chooseUploadType,
+    syncAiLockState,
     addFiles,
     addStockFiles,
     removeQueuedFile,

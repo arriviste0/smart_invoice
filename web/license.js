@@ -6,6 +6,7 @@
   const FALLBACK_DEVICE_KEY = 'vyapar_install_id_v1';
   const OFFLINE_MESSAGE = 'Connect to the internet once so this device can be checked.';
   let startup = null;
+  let started = false;
 
   function isConfigured() {
     return /^https:\/\//i.test(CONFIG.SERVICE_URL || '') && !/YOUR-WORKER/i.test(CONFIG.SERVICE_URL || '');
@@ -52,9 +53,20 @@
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       deviceId: result.deviceId,
       status: result.status,
+      role: result.role === 'developer' ? 'developer' : 'user',
       offlineUntil: result.offlineUntil || null,
       checkedAt: new Date().toISOString()
     }));
+  }
+
+  let currentRole = 'user';
+  function getRole() {
+    if (currentRole === 'developer') return 'developer';
+    const cache = loadCache();
+    return (cache && cache.role === 'developer') ? 'developer' : 'user';
+  }
+  function isDeveloper() {
+    return getRole() === 'developer';
   }
 
   function clearCache() { localStorage.removeItem(STORAGE_KEY); }
@@ -100,7 +112,13 @@
     document.documentElement.classList.remove('license-locked');
     const gate = document.getElementById('license-gate');
     if (gate) gate.setAttribute('aria-hidden', 'true');
-    if (typeof startup === 'function') startup();
+    if (!started && typeof startup === 'function') {
+      started = true;
+      startup();
+    }
+    if (window.InvoiceScanner && typeof window.InvoiceScanner.syncAiLockState === 'function') {
+      window.InvoiceScanner.syncAiLockState();
+    }
   }
 
   async function verify() {
@@ -110,6 +128,7 @@
     const cache = loadCache();
     try {
       const result = await check(deviceId);
+      currentRole = result.role === 'developer' ? 'developer' : 'user';
       if (result.status === 'active') { unlock(); return; }
       if (result.status === 'revoked') {
         setStatus('Access removed', 'This device has been blocked. Contact the app owner if this is unexpected.', deviceId, true);
@@ -117,7 +136,11 @@
       }
       setStatus('Approval needed', 'Send the device code below to the app owner. The app will open once it is approved.', deviceId, true);
     } catch (_) {
-      if (canUseOffline(cache, deviceId)) { unlock(); return; }
+      if (canUseOffline(cache, deviceId)) {
+        currentRole = (cache && cache.role === 'developer') ? 'developer' : 'user';
+        unlock();
+        return;
+      }
       setStatus('Activation check needed', OFFLINE_MESSAGE, deviceId, true);
     }
   }
@@ -125,6 +148,9 @@
   window.LicenseGate = {
     start(fn) { startup = fn; verify(); },
     retry() { verify(); },
-    getDeviceId
+    refreshRole() { return verify(); },
+    getDeviceId,
+    getRole,
+    isDeveloper
   };
 }());
