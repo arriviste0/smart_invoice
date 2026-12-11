@@ -910,24 +910,42 @@
     let taxType = raw.taxType || 'gst18';
     if (!['gst18', 'gst12', 'gst5', 'gst28', 'igst18', 'none'].includes(taxType)) taxType = 'gst18';
 
-    // Apply context-aware bill type: Purchase view forces purchase default; otherwise default Sales unless company profile matches buyer
+    // Resolve both Seller (Supplier) and Buyer (Client) cleanly so switching sale <-> purchase never loses either party
+    const rawBuyerName = String(raw.buyerName || (raw.invoiceType !== 'purchase' ? raw.partyName : '') || '').trim();
+    const rawBuyerGstin = String(raw.buyerGstin || (raw.invoiceType !== 'purchase' ? raw.partyGstin : '') || '').trim().toUpperCase();
+    const rawBuyerAddr = String(raw.buyerAddress || (raw.invoiceType !== 'purchase' ? raw.partyAddress : '') || '').trim();
+
+    const rawSellerName = String(raw.sellerName || (raw.invoiceType === 'purchase' ? raw.partyName : '') || '').trim();
+    const rawSellerGstin = String(raw.sellerGstin || (raw.invoiceType === 'purchase' ? raw.partyGstin : '') || '').trim().toUpperCase();
+    const rawSellerAddr = String(raw.sellerAddress || (raw.invoiceType === 'purchase' ? raw.partyAddress : '') || '').trim();
+
+    // Context-aware bill type: Purchase view forces purchase; otherwise Sales default unless company profile matches buyer or known supplier matched
     let invoiceType = raw.invoiceType === 'purchase' ? 'purchase' : 'sale';
     if (defaultUploadContext === 'purchase') {
       invoiceType = 'purchase';
-    } else if (invoiceType === 'purchase' && !hint.name && !hint.gstin) {
+    } else if (defaultUploadContext === 'sale') {
+      invoiceType = (invoiceType === 'purchase' && (hint.name || hint.gstin)) ? 'purchase' : 'sale';
+    } else if (invoiceType === 'purchase' && !hint.name && !hint.gstin && !findExistingSupplier(rawSellerName, rawSellerGstin)) {
       invoiceType = 'sale';
     }
+
+    const activeName = invoiceType === 'purchase' ? (rawSellerName || String(raw.partyName || '').trim()) : (rawBuyerName || String(raw.partyName || '').trim());
+    const activeGstin = invoiceType === 'purchase' ? (rawSellerGstin || String(raw.partyGstin || '').trim().toUpperCase()) : (rawBuyerGstin || String(raw.partyGstin || '').trim().toUpperCase());
+    const activeAddr = invoiceType === 'purchase' ? (rawSellerAddr || String(raw.partyAddress || '').trim()) : (rawBuyerAddr || String(raw.partyAddress || '').trim());
 
     return {
       uid: 'scan_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       selected: true,
       invoiceType,
-      sellerName: String(raw.sellerName || '').trim(),
-      sellerGstin: String(raw.sellerGstin || '').trim().toUpperCase(),
-      sellerAddress: String(raw.sellerAddress || '').trim(),
-      partyName: String(raw.partyName || raw.buyerName || '').trim(),
-      partyGstin: String(raw.partyGstin || raw.buyerGstin || '').trim().toUpperCase(),
-      partyAddress: String(raw.partyAddress || raw.buyerAddress || '').trim(),
+      sellerName: rawSellerName,
+      sellerGstin: rawSellerGstin,
+      sellerAddress: rawSellerAddr,
+      buyerName: rawBuyerName,
+      buyerGstin: rawBuyerGstin,
+      buyerAddress: rawBuyerAddr,
+      partyName: activeName,
+      partyGstin: activeGstin,
+      partyAddress: activeAddr,
       partyState: String(raw.partyState || '').trim(),
       partyPhone: String(raw.partyPhone || '').trim(),
       partyEmail: String(raw.partyEmail || '').trim(),
@@ -963,15 +981,23 @@
 
   function buildAiExtractionPrompt() {
     const hint = getCompanyHint();
+    const ctxHint = defaultUploadContext === 'purchase'
+      ? 'Context: User is uploading this as a PURCHASE BILL — identify the Seller/Vendor (who issued the bill) as "sellerName" and also set "partyName" to that Supplier.'
+      : (defaultUploadContext === 'sale'
+          ? 'Context: User is uploading this as a SALES INVOICE — identify the Buyer/Customer (Billed To / Sold To) as "buyerName" and also set "partyName" to that Buyer.'
+          : 'For "sale", "partyName" MUST equal "buyerName" (Billed To / Customer). For "purchase", "partyName" MUST equal "sellerName" (Supplier / Vendor).');
     return [
       'Extract all structured invoice/bill details from the attached document (image, PDF, Excel/CSV table, Word document, or text) into strict JSON.',
       `My own business is: name="${hint.name}", gstin="${hint.gstin}".`,
-      'Classify "invoiceType" as "purchase" ONLY if my business name or gstin clearly matches the Buyer/Billed To (or the file clearly represents supplier/inward purchases); otherwise ALWAYS classify "invoiceType" as "sale".',
+      'Classify "invoiceType" as "purchase" ONLY if my business name or gstin clearly matches the Buyer/Billed To (or the file clearly represents supplier/inward purchases); otherwise classify "invoiceType" as "sale".',
+      ctxHint,
+      'Always extract BOTH the Seller/Supplier ("sellerName", "sellerGstin", "sellerAddress" - company at top/From/Sold By) AND the Buyer/Customer ("buyerName", "buyerGstin", "buyerAddress" - Billed To / Sold To / Buyer / Consignee).',
       'Return ONLY a JSON object with this exact shape:',
       '{',
       '  "invoiceType": "sale" | "purchase",',
       '  "sellerName": "", "sellerGstin": "", "sellerAddress": "",',
-      '  "partyName": "customer name for sale OR supplier name for purchase",',
+      '  "buyerName": "", "buyerGstin": "", "buyerAddress": "",',
+      '  "partyName": "buyerName for sale OR sellerName for purchase",',
       '  "partyGstin": "", "partyAddress": "", "partyState": "", "partyPhone": "", "partyEmail": "",',
       '  "invoiceNo": "", "date": "YYYY-MM-DD", "placeOfSupply": "", "vehicleNo": "", "transportMode": "",',
       '  "taxType": "gst18" | "gst12" | "gst5" | "gst28" | "igst18" | "none",',
@@ -1146,12 +1172,22 @@
       return { desc: prop('line_item/description') || li.mentionText || '', qty, rate, per: normalizeUnitName(prop('line_item/unit') || li.mentionText || ''), amount };
     }).filter(i => i.desc || i.amount > 0);
 
+    const sName = getEnt('supplier_name') || fallback.sellerName;
+    const sGstin = getEnt('supplier_tax_id') || fallback.sellerGstin;
+    const sAddr = getEnt('supplier_address') || fallback.sellerAddress;
+    const bName = getEnt('receiver_name') || fallback.buyerName;
+    const bGstin = getEnt('receiver_tax_id') || fallback.buyerGstin;
+    const bAddr = getEnt('receiver_address') || fallback.buyerAddress;
     return Object.assign({}, fallback, {
-      sellerName: getEnt('supplier_name') || fallback.sellerName,
-      sellerGstin: getEnt('supplier_tax_id') || fallback.sellerGstin,
-      partyName: getEnt('receiver_name') || fallback.partyName,
-      partyGstin: getEnt('receiver_tax_id') || fallback.partyGstin,
-      partyAddress: getEnt('receiver_address') || fallback.partyAddress,
+      sellerName: sName,
+      sellerGstin: sGstin,
+      sellerAddress: sAddr,
+      buyerName: bName,
+      buyerGstin: bGstin,
+      buyerAddress: bAddr,
+      partyName: bName || fallback.partyName,
+      partyGstin: bGstin || fallback.partyGstin,
+      partyAddress: bAddr || fallback.partyAddress,
       invoiceNo: getEnt('invoice_id') || fallback.invoiceNo,
       date: getEnt('invoice_date') || fallback.date,
       subTotal: getNumEnt('net_amount') || fallback.subTotal,
@@ -1524,21 +1560,38 @@
 
     let sellerName = '';
     let sellerAddress = '';
-    for (let i = 0; i < Math.min(lines.length, 10); i++) {
-      const cand = cleanFieldVal(lines[i]);
-      if (!cand || cand.length < 3 || isMetaLine(cand) || /^\d+$/.test(cand)) continue;
-      sellerName = cand;
-      if (i + 1 < lines.length && !isMetaLine(lines[i + 1]) && !/(?:bill\s*to|billed\s*to|sold\s*to|buyer|customer|client|party|consignee|m\/s)/i.test(lines[i + 1])) {
-        sellerAddress = cleanFieldVal(lines[i + 1]);
+    for (let i = 0; i < lines.length; i++) {
+      const sm = lines[i].match(/^\s*(?:details\s*of\s*supplier|supplier(?:\s*name)?|seller(?:\s*name)?|vendor(?:\s*name)?|sold\s*by|billed?\s*by)\s*(?:[:\-]+\s*(.*)|$)/i);
+      if (!sm) continue;
+      let val = cleanFieldVal(sm[1] || '');
+      if (/^(?:details|name|address|gstin)$/i.test(val)) val = '';
+      if (!val && i + 1 < lines.length) val = cleanFieldVal(lines[i + 1]);
+      if (val && !isMetaLine(val)) {
+        sellerName = val;
+        if (i + 1 < lines.length && cleanFieldVal(lines[i + 1]) !== val && !isMetaLine(lines[i + 1])) {
+          sellerAddress = cleanFieldVal(lines[i + 1]);
+        }
+        break;
       }
-      break;
+    }
+    if (!sellerName) {
+      for (let i = 0; i < Math.min(lines.length, 10); i++) {
+        const cand = cleanFieldVal(lines[i]);
+        if (!cand || cand.length < 3 || isMetaLine(cand) || /^\d+$/.test(cand)) continue;
+        if (/(?:bill\s*to|billed\s*to|sold\s*to|ship\s*to|buyer|customer|client|party|consignee|m\/s|^to\s*[,:])/i.test(lines[i])) continue;
+        sellerName = cand;
+        if (i + 1 < lines.length && !isMetaLine(lines[i + 1]) && !/(?:bill\s*to|billed\s*to|sold\s*to|buyer|customer|client|party|consignee|m\/s)/i.test(lines[i + 1])) {
+          sellerAddress = cleanFieldVal(lines[i + 1]);
+        }
+        break;
+      }
     }
 
     let buyerName = '';
     let buyerAddress = '';
     let buyerEndIdx = -1;
     for (let i = 0; i < lines.length; i++) {
-      const m = lines[i].match(/(?:details\s*of\s*(?:receiver|buyer)|billed?\s*to|bill\s*to|sold\s*to|ship\s*to|buyer|party(?:\s*name)?|customer(?:\s*name)?|client(?:\s*name)?|consignee|m\/s\.?|^to\s*[,:])\s*[:\-]?\s*(.*)/i);
+      const m = lines[i].match(/(?:details\s*of\s*(?:receiver|buyer)|billed?\s*to|bill\s*to|sold\s*to|ship\s*to|consignee|m\/s\.?|(?:buyer|party|customer|client)(?:\s*name)?\s*[:\-]|^to\s*[,:])\s*[:\-]?\s*(.*)/i);
       if (!m) continue;
       let first = cleanFieldVal(m[1]);
       if (/^(?:details|name|address|gstin|party|client|buyer|customer|receiver)$/i.test(first)) first = '';
@@ -1709,6 +1762,9 @@
       sellerName,
       sellerGstin,
       sellerAddress,
+      buyerName,
+      buyerGstin,
+      buyerAddress,
       partyName: invoiceType === 'purchase' ? sellerName : buyerName,
       partyGstin: invoiceType === 'purchase' ? sellerGstin : buyerGstin,
       partyAddress: invoiceType === 'purchase' ? sellerAddress : buyerAddress,
@@ -2054,13 +2110,48 @@
   function updateField(idx, field, value) {
     const inv = scannedInvoices[idx];
     if (!inv) return;
+    if (field === 'invoiceType') {
+      const prevType = inv.invoiceType === 'purchase' ? 'purchase' : 'sale';
+      const nextType = value === 'purchase' ? 'purchase' : 'sale';
+      if (prevType === 'purchase') {
+        inv.sellerName = inv.partyName || inv.sellerName || '';
+        inv.sellerGstin = inv.partyGstin || inv.sellerGstin || '';
+        inv.sellerAddress = inv.partyAddress || inv.sellerAddress || '';
+      } else {
+        inv.buyerName = inv.partyName || inv.buyerName || '';
+        inv.buyerGstin = inv.partyGstin || inv.buyerGstin || '';
+        inv.buyerAddress = inv.partyAddress || inv.buyerAddress || '';
+      }
+      inv.invoiceType = nextType;
+      if (nextType === 'purchase') {
+        inv.partyName = inv.sellerName || '';
+        inv.partyGstin = inv.sellerGstin || '';
+        inv.partyAddress = inv.sellerAddress || '';
+      } else {
+        inv.partyName = inv.buyerName || '';
+        inv.partyGstin = inv.buyerGstin || '';
+        inv.partyAddress = inv.buyerAddress || '';
+      }
+      renderReviewList();
+      return;
+    }
     if (field === 'paidAmount' || field === 'grandTotal') inv[field] = toNum(value);
     else inv[field] = value;
+    if (field === 'partyName') {
+      if (inv.invoiceType === 'purchase') inv.sellerName = value;
+      else inv.buyerName = value;
+    } else if (field === 'partyGstin') {
+      if (inv.invoiceType === 'purchase') inv.sellerGstin = value;
+      else inv.buyerGstin = value;
+    } else if (field === 'partyAddress') {
+      if (inv.invoiceType === 'purchase') inv.sellerAddress = value;
+      else inv.buyerAddress = value;
+    }
     if (field === 'paymentStatus') {
       if (value === 'Paid') inv.paidAmount = toNum(inv.grandTotal);
       else if (value === 'Unpaid') inv.paidAmount = 0;
     }
-    if (field === 'invoiceType' || field === 'selected') renderReviewList();
+    if (field === 'selected') renderReviewList();
   }
 
   function updateItem(idx, rIdx, field, value) {

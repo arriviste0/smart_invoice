@@ -384,16 +384,27 @@ def parse_invoice_lines(lines, company_hint=None):
     buyer_address = ""
     seller_address = ""
 
-    for idx, ln in enumerate(lines[:10]):
-        clean = ln.strip()
-        if not clean or re.search(r"tax\s*invoice|original|duplicate|gstin|phone|mobile|email|date|invoice\s*no", clean, re.I):
-            continue
-        seller_name = clean.split("  ")[0].strip()
-        if idx + 1 < len(lines):
-            nxt = lines[idx + 1].split("  ")[0].strip()
-            if not GSTIN_RE.search(nxt) and not re.search(r"bill\s*to|buyer|consignee", nxt, re.I):
-                seller_address = nxt
-        break
+    for idx, ln in enumerate(lines):
+        sm = re.search(r"^\s*(?:details\s*of\s*supplier|supplier(?:\s*name)?|seller(?:\s*name)?|vendor(?:\s*name)?|sold\s*by|billed?\s*by)\s*(?:[:\-]+\s*(.*)|$)", ln, re.I)
+        if sm:
+            rest = (sm.group(1) or "").split("  ")[0].strip()
+            if rest and not re.search(r"^(details|name|address|gstin)$", rest, re.I):
+                seller_name = rest
+            elif idx + 1 < len(lines):
+                seller_name = lines[idx + 1].split("  ")[0].strip()
+            break
+
+    if not seller_name:
+        for idx, ln in enumerate(lines[:10]):
+            clean = ln.strip()
+            if not clean or re.search(r"tax\s*invoice|original|duplicate|gstin|phone|mobile|email|date|invoice\s*no|bill\s*to|billed\s*to|sold\s*to|buyer|customer|party|consignee", clean, re.I):
+                continue
+            seller_name = clean.split("  ")[0].strip()
+            if idx + 1 < len(lines):
+                nxt = lines[idx + 1].split("  ")[0].strip()
+                if not GSTIN_RE.search(nxt) and not re.search(r"bill\s*to|buyer|consignee", nxt, re.I):
+                    seller_address = nxt
+            break
 
     for idx, ln in enumerate(lines):
         m = re.search(r"(?:billed?\s*to|buyer|party|customer|consignee|m/s\.?)\s*[:\-]?\s*(.*)", ln, re.I)
@@ -548,6 +559,9 @@ def parse_invoice_lines(lines, company_hint=None):
         "sellerName": seller_name,
         "sellerGstin": seller_gstin,
         "sellerAddress": seller_address,
+        "buyerName": buyer_name,
+        "buyerGstin": buyer_gstin,
+        "buyerAddress": buyer_address,
         "partyName": seller_name if invoice_type == "purchase" else buyer_name,
         "partyGstin": seller_gstin if invoice_type == "purchase" else buyer_gstin,
         "partyAddress": seller_address if invoice_type == "purchase" else buyer_address,
