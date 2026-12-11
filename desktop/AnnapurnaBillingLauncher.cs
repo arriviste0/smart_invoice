@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -12,22 +14,34 @@ namespace AnnapurnaBilling
 {
     internal static class Launcher
     {
-        private const string Url = "http://127.0.0.1:8080/";
+        private const string EmbeddedResourceName = "VyaparSathi.index.html";
         private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
         private static HttpListener listener;
+        private static string activeUrl = "http://127.0.0.1:8080/";
+        private static byte[] embeddedHtml;
 
         [STAThread]
         private static void Main()
         {
             try
             {
-                listener = new HttpListener();
-                listener.Prefixes.Add(Url);
-                listener.Start();
+                embeddedHtml = LoadEmbeddedIndexHtml();
+                listener = StartListener(out activeUrl);
                 listener.BeginGetContext(HandleRequest, null);
 
-                Process browser = OpenAppWindow();
-                if (browser != null) browser.WaitForExit();
+                Process browser = OpenAppWindow(activeUrl);
+                if (browser != null)
+                {
+                    browser.WaitForExit();
+                }
+                else
+                {
+                    MessageBox.Show(
+                        "Vyapar Sathi is open in your browser at " + activeUrl + "\n\nKeep this window open while using the app, and click OK when finished.",
+                        "Vyapar Sathi",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
             }
             catch (Exception error)
             {
@@ -40,15 +54,64 @@ namespace AnnapurnaBilling
             }
         }
 
-        private static Process OpenAppWindow()
+        private static byte[] LoadEmbeddedIndexHtml()
+        {
+            using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(EmbeddedResourceName))
+            {
+                if (stream == null) return null;
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    stream.CopyTo(ms);
+                    return ms.ToArray();
+                }
+            }
+        }
+
+        private static HttpListener StartListener(out string url)
+        {
+            int[] ports = { 8080, GetFreePort() };
+            Exception lastErr = null;
+            foreach (int port in ports)
+            {
+                string candidate = "http://127.0.0.1:" + port + "/";
+                HttpListener l = new HttpListener();
+                try
+                {
+                    l.Prefixes.Add(candidate);
+                    l.Start();
+                    url = candidate;
+                    return l;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex;
+                    try { l.Close(); } catch { }
+                }
+            }
+            throw lastErr ?? new InvalidOperationException("Could not bind local server port.");
+        }
+
+        private static int GetFreePort()
+        {
+            TcpListener tcp = new TcpListener(IPAddress.Loopback, 0);
+            tcp.Start();
+            int port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+            tcp.Stop();
+            return port;
+        }
+
+        private static Process OpenAppWindow(string url)
         {
             string profilePath = Path.Combine(Path.GetTempPath(), "VyaparSathiDesktopProfile");
-            string arguments = "--app=" + Url + " --user-data-dir=\"" + profilePath + "\" --no-first-run --no-default-browser-check";
+            string arguments = "--app=" + url + " --user-data-dir=\"" + profilePath + "\" --no-first-run --no-default-browser-check";
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string[] browsers = {
                 @"C:\Program Files\Google\Chrome\Application\chrome.exe",
                 @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                Path.Combine(localAppData, @"Google\Chrome\Application\chrome.exe"),
                 @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-                @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+                @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                @"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"
             };
             foreach (string browser in browsers)
             {
@@ -59,7 +122,7 @@ namespace AnnapurnaBilling
                     return Process.Start(new ProcessStartInfo(browser, arguments) { UseShellExecute = false });
                 }
             }
-            Process.Start(new ProcessStartInfo(Url) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             return null;
         }
 
@@ -88,6 +151,15 @@ namespace AnnapurnaBilling
                     context.Response.AddHeader("Cache-Control", "no-store");
                     context.Response.ContentLength64 = envJson.Length;
                     context.Response.OutputStream.Write(envJson, 0, envJson.Length);
+                    context.Response.Close();
+                    return;
+                }
+                if (String.Equals(requested, "index.html", StringComparison.OrdinalIgnoreCase) && embeddedHtml != null)
+                {
+                    context.Response.ContentType = "text/html; charset=utf-8";
+                    context.Response.ContentLength64 = embeddedHtml.Length;
+                    context.Response.AddHeader("Cache-Control", "no-cache");
+                    context.Response.OutputStream.Write(embeddedHtml, 0, embeddedHtml.Length);
                     context.Response.Close();
                     return;
                 }

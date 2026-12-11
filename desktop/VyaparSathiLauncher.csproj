@@ -11,4 +11,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\release\index.html" LogicalName="VyaparSathi.index.html" />
+  </ItemGroup>
 </Project>

@@ -22,7 +22,7 @@ You do **not** need an APK on your laptop. Windows cannot run `.apk` files direc
 Instead, a native Windows launcher is included inside **[release/](release/)**:
 👉 **[release/Vyapar-Sathi-v2.1.0.exe](release/Vyapar-Sathi-v2.1.0.exe)**
 
-* Keep all files inside **`release/`** together (`index.html`, `*.js`, `manifest.json`, `service-worker.js`, and `assets/`) and double-click **`Vyapar-Sathi-v2.1.0.exe`**.
+* **`Vyapar-Sathi-v2.1.0.exe` is completely standalone** (it embeds the self-contained app inside the `.exe`), so you can run just `Vyapar-Sathi-v2.1.0.exe` on its own from anywhere without needing `index.html` or any extra files next to it.
 * It launches directly in **Dedicated Desktop App Mode** (no browser tabs, no URL bar, full screen).
 * You can create a desktop shortcut or pin it to your Windows Taskbar.
 
