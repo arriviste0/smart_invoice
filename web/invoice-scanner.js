@@ -68,6 +68,8 @@
   let scannedInvoices = [];
   let activeCameraStream = null;
   let lastEngineUsed = '';
+  let defaultUploadContext = 'auto';
+  let envLoadPromise = null;
   let serverEnvDefaults = { aiProvider: '', paddleUrl: '', providers: {} };
 
   function cloneDefaults() {
@@ -374,12 +376,45 @@
     checkPaddleHealth();
   }
 
-  function setCreateEntryMode(mode) {
+  function mountUploadPanel(targetView) {
+    const uploadPanel = document.getElementById('bill-upload-panel');
+    if (!uploadPanel) return;
+    if (targetView === 'create-purchase') {
+      const purForm = document.getElementById('purchase-form');
+      if (purForm && purForm.parentNode && uploadPanel.nextSibling !== purForm) {
+        purForm.parentNode.insertBefore(uploadPanel, purForm);
+      }
+    } else {
+      const billForm = document.getElementById('bill-form');
+      if (billForm && billForm.parentNode && uploadPanel.nextSibling !== billForm) {
+        billForm.parentNode.insertBefore(uploadPanel, billForm);
+      }
+    }
+    const titleEl = document.getElementById('scan-upload-panel-title');
+    const descEl = document.getElementById('scan-upload-panel-desc');
+    if (titleEl) {
+      titleEl.textContent = defaultUploadContext === 'purchase'
+        ? 'Upload or Scan Purchase Bill(s)'
+        : (defaultUploadContext === 'sale' ? 'Upload or Scan Invoice(s)' : 'Upload or Scan Single / Multiple Bills');
+    }
+    if (descEl) {
+      descEl.textContent = defaultUploadContext === 'purchase'
+        ? 'Supports supplier bills (JPG, PNG, WebP, PDF). Scans with AI or Local OCR, adds new stock items & supplier details automatically.'
+        : 'Supports photos (JPG, PNG, WebP) and PDFs. Save each scanned bill as a Sales Invoice or Purchase Bill — automatically syncing clients, suppliers, stock & ledger.';
+    }
+  }
+
+  function setCreateEntryMode(mode, contextOverride) {
     const isUpload = mode === 'upload';
+    if (isUpload) {
+      defaultUploadContext = contextOverride || 'sale';
+      mountUploadPanel('create');
+    }
     const manualBtn = document.getElementById('mode-btn-manual');
     const uploadBtn = document.getElementById('mode-btn-upload');
     const billForm = document.getElementById('bill-form');
     const uploadPanel = document.getElementById('bill-upload-panel');
+    const formTitle = document.getElementById('bill-form-title');
     if (manualBtn) {
       manualBtn.classList.toggle('btn-primary', !isUpload);
       manualBtn.classList.toggle('btn-secondary', isUpload);
@@ -388,12 +423,49 @@
       uploadBtn.classList.toggle('btn-primary', isUpload);
       uploadBtn.classList.toggle('btn-secondary', !isUpload);
     }
+    if (formTitle) {
+      if (isUpload && defaultUploadContext === 'auto') formTitle.textContent = 'Upload & Scan Bills';
+      else if (typeof editingBillId !== 'undefined' && editingBillId) formTitle.textContent = formTitle.textContent || 'Edit Invoice';
+      else formTitle.textContent = 'New Tax Invoice';
+    }
     if (billForm) billForm.style.display = isUpload ? 'none' : '';
     if (uploadPanel) uploadPanel.style.display = isUpload ? 'block' : 'none';
     if (isUpload) {
       syncSettingsInputs();
       checkPaddleHealth();
     }
+  }
+
+  function setPurchaseEntryMode(mode) {
+    const isUpload = mode === 'upload';
+    const manualBtn = document.getElementById('pur-mode-btn-manual');
+    const uploadBtn = document.getElementById('pur-mode-btn-upload');
+    const purForm = document.getElementById('purchase-form');
+    const uploadPanel = document.getElementById('bill-upload-panel');
+    if (isUpload) {
+      defaultUploadContext = 'purchase';
+      mountUploadPanel('create-purchase');
+    }
+    if (manualBtn) {
+      manualBtn.classList.toggle('btn-primary', !isUpload);
+      manualBtn.classList.toggle('btn-secondary', isUpload);
+    }
+    if (uploadBtn) {
+      uploadBtn.classList.toggle('btn-primary', isUpload);
+      uploadBtn.classList.toggle('btn-secondary', !isUpload);
+    }
+    if (purForm) purForm.style.display = isUpload ? 'none' : '';
+    if (uploadPanel) uploadPanel.style.display = isUpload ? 'block' : 'none';
+    if (isUpload) {
+      syncSettingsInputs();
+      checkPaddleHealth();
+    }
+  }
+
+  function openUploadWorkspace(context = 'auto') {
+    if (typeof initDefaultForm === 'function') initDefaultForm();
+    if (typeof switchView === 'function') switchView('create');
+    setCreateEntryMode('upload', context);
   }
 
   async function checkPaddleHealth() {
@@ -721,9 +793,11 @@
     let taxType = raw.taxType || 'gst18';
     if (!['gst18', 'gst12', 'gst5', 'gst28', 'igst18', 'none'].includes(taxType)) taxType = 'gst18';
 
-    // Default to Sales Invoice unless the company profile actually matches the buyer
+    // Apply context-aware bill type: Purchase view forces purchase default; otherwise default Sales unless company profile matches buyer
     let invoiceType = raw.invoiceType === 'purchase' ? 'purchase' : 'sale';
-    if (invoiceType === 'purchase' && !hint.name && !hint.gstin) {
+    if (defaultUploadContext === 'purchase') {
+      invoiceType = 'purchase';
+    } else if (invoiceType === 'purchase' && !hint.name && !hint.gstin) {
       invoiceType = 'sale';
     }
 
@@ -1243,6 +1317,9 @@
       return;
     }
 
+    if (envLoadPromise) {
+      try { await envLoadPromise; } catch (_) {}
+    }
     const combine = !!(document.getElementById('scan-combine-pages') && document.getElementById('scan-combine-pages').checked);
     const settings = loadSettings();
 
@@ -1439,7 +1516,7 @@
           ? `<span style="font-size:0.7rem;color:#166534;font-weight:700;">In Stock: ${stockMatch.qty} ${esc(stockMatch.per)}</span>`
           : `<span style="font-size:0.7rem;color:#1d4ed8;font-weight:700;">+ New Stock Item</span>`;
         return `
-          <div style="display:grid;grid-template-columns:2fr 70px 80px 85px 95px auto;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid #e2e8f0;">
+          <div class="scan-item-row">
             <div>
               <input type="text" class="form-control" style="padding:5px 8px;font-size:0.82rem;" value="${esc(it.desc)}" onchange="InvoiceScanner.updateItem(${idx},${rIdx},'desc',this.value)">
               <div style="margin-top:2px;">${stockTag}</div>
@@ -1542,7 +1619,7 @@
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn btn-danger btn-sm" onclick="InvoiceScanner.cancelOne(${idx})">Cancel Upload</button>
-              ${!isPur ? `<button type="button" class="btn btn-secondary btn-sm" onclick="InvoiceScanner.loadIntoManualForm(${idx})">Open in Manual Form</button>` : ''}
+              <button type="button" class="btn btn-secondary btn-sm" onclick="InvoiceScanner.loadIntoManualForm(${idx})">Open in Manual Form</button>
               <button type="button" class="btn btn-primary btn-sm" onclick="InvoiceScanner.saveOne(${idx})">Approve &amp; Save ${isPur ? 'Purchase' : 'Invoice'}</button>
             </div>
           </div>
@@ -1607,10 +1684,44 @@
   function loadIntoManualForm(idx) {
     const inv = scannedInvoices[idx];
     if (!inv) return;
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+
+    if (inv.invoiceType === 'purchase') {
+      if (typeof openPurchaseModal === 'function') openPurchaseModal(null);
+      setPurchaseEntryMode('manual');
+      const supMatch = findExistingSupplier(inv.partyName || inv.sellerName, inv.partyGstin || inv.sellerGstin);
+      const supName = supMatch ? supMatch.name : (inv.partyName || inv.sellerName);
+      if (supMatch) setVal('pur_supplier_select', supMatch.id);
+      setVal('pur_company_name', supName);
+      setVal('pur_company_gstin', inv.partyGstin || inv.sellerGstin);
+      setVal('pur_company_addr', inv.partyAddress || inv.sellerAddress);
+      setVal('pur_company_state', inv.partyState);
+      setVal('pur_company_phone', inv.partyPhone);
+      setVal('pur_company_email', inv.partyEmail);
+      if (inv.invoiceNo) setVal('pur_bill_no', inv.invoiceNo);
+      if (inv.date) setVal('pur_bill_date', inv.date);
+      setVal('pur_vehicle_no', inv.vehicleNo);
+      const purTaxMap = { gst18: 'GST_18', gst12: 'GST_12', gst5: 'GST_5', gst28: 'GST_18', igst18: 'IGST_18', none: 'NONE' };
+      setVal('pur_tax_type', purTaxMap[inv.taxType] || 'GST_18');
+      setVal('pur_payment_status', inv.paymentStatus || 'Unpaid');
+      setVal('pur_paid_amount', inv.paidAmount || 0);
+      setVal('pur_paid_mode', inv.paymentMode || 'Cash');
+
+      const purContainer = document.getElementById('purchase-items-container');
+      if (purContainer && typeof addPurchaseItemRow === 'function') {
+        purContainer.innerHTML = '';
+        (inv.items.length ? inv.items : [{ desc: '', hsn: '', size1: '', size2: '', pcs: '', qty: 1, rate: 0, per: 'pcs' }]).forEach(it => {
+          addPurchaseItemRow(it.desc, it.hsn || '', it.size1 || '', it.size2 || '', it.pcs || '', it.qty, it.rate, it.per || 'pcs');
+        });
+      }
+      if (typeof calculatePurchaseTotals === 'function') calculatePurchaseTotals();
+      if (typeof showToast === 'function') showToast('Loaded scanned bill into Purchase form');
+      return;
+    }
+
     setCreateEntryMode('manual');
     if (typeof initDefaultForm === 'function') initDefaultForm();
 
-    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
     const canonicalClient = findExistingClient(inv.partyName, inv.partyGstin);
     setVal('buyer_name', canonicalClient || inv.partyName);
     if (typeof onBuyerNameInput === 'function') onBuyerNameInput(canonicalClient || inv.partyName);
@@ -1934,7 +2045,7 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     syncSettingsInputs();
-    tryLoadLocalServerEnv();
+    envLoadPromise = tryLoadLocalServerEnv();
     const dropZone = document.getElementById('scan-drop-zone');
     if (dropZone) {
       dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.style.borderColor = 'var(--primary)'; });
@@ -1949,6 +2060,8 @@
 
   window.InvoiceScanner = {
     setCreateEntryMode,
+    setPurchaseEntryMode,
+    openUploadWorkspace,
     addFiles,
     removeQueuedFile,
     clearQueue,

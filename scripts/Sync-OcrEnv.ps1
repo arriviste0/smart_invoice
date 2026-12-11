@@ -42,4 +42,4 @@ foreach ($dir in @('web', 'release', 'android\app\src\main\assets')) {
 }
 
 Write-Output 'Synced ocr-config.js into web/, release/, and android/app/src/main/assets/.'
-Write-Output 'Rebuild the Android APK if you want the baked config inside release/Vyapar-Sathi-v2.1.0.apk.'
+Write-Output 'Rebuild the Android APK if you want the baked config inside release/Vyapar-Sathi-v2.1.2.apk.'

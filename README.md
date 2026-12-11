@@ -6,7 +6,7 @@ A 100% offline, privacy-first Enterprise Tax Invoice Billing, Customer Khata & C
 
 ## 📁 Project Structure
 
-* **[release/](release/)** — Ready-to-distribute folder containing `Vyapar-Sathi-v2.1.0.exe`, `Vyapar-Sathi-v2.1.0.apk`, `index.html`, and all runtime web/asset files.
+* **[release/](release/)** — Ready-to-distribute folder containing `Vyapar-Sathi-v2.1.2.exe`, `Vyapar-Sathi-v2.1.2.apk`, `index.html`, and all runtime web/asset files.
 * **[web/](web/)** — Web app source (`index.html`, `*.js`, `manifest.json`, `service-worker.js`, and `assets/`).
 * **[android/](android/)** — Android WebView wrapper project.
 * **[desktop/](desktop/)** — Windows `.exe` launcher C# source.
@@ -20,9 +20,9 @@ A 100% offline, privacy-first Enterprise Tax Invoice Billing, Customer Khata & C
 You do **not** need an APK on your laptop. Windows cannot run `.apk` files directly.
 
 Instead, a native Windows launcher is included inside **[release/](release/)**:
-👉 **[release/Vyapar-Sathi-v2.1.0.exe](release/Vyapar-Sathi-v2.1.0.exe)**
+👉 **[release/Vyapar-Sathi-v2.1.2.exe](release/Vyapar-Sathi-v2.1.2.exe)**
 
-* **`Vyapar-Sathi-v2.1.0.exe` is completely standalone** (it embeds the self-contained app inside the `.exe`), so you can run just `Vyapar-Sathi-v2.1.0.exe` on its own from anywhere without needing `index.html` or any extra files next to it.
+* **`Vyapar-Sathi-v2.1.2.exe` is completely standalone** (it embeds the self-contained app inside the `.exe`), so you can run just `Vyapar-Sathi-v2.1.2.exe` on its own from anywhere without needing `index.html` or any extra files next to it.
 * It launches directly in **Dedicated Desktop App Mode** (no browser tabs, no URL bar, full screen).
 * You can create a desktop shortcut or pin it to your Windows Taskbar.
 
@@ -30,7 +30,7 @@ Instead, a native Windows launcher is included inside **[release/](release/)**:
 
 ## 📱 For Your Mobile (Android APK / Native App)
 
-You can install the prebuilt **[release/Vyapar-Sathi-v2.1.0.apk](release/Vyapar-Sathi-v2.1.0.apk)** or build from source:
+You can install the prebuilt **[release/Vyapar-Sathi-v2.1.2.apk](release/Vyapar-Sathi-v2.1.2.apk)** or build from source:
 
 ### Method 1: Instant Native Install via Phone Browser (No APK signing issues)
 1. Double-click `scripts/Start-App.bat` on your PC.

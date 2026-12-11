@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>Vyapar Sathi v2.1.0 — Invoicing &amp; Ledger</title>
+  <title>Vyapar Sathi v2.1.2 — Invoicing &amp; Ledger</title>
   <meta name="description" content="Simple, offline invoicing, stock and customer ledger">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="assets/app-launcher-192.png">
   <meta name="theme-color" content="#f4f5f0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Vyapar Sathi v2.1.0">
+  <meta name="apple-mobile-web-app-title" content="Vyapar Sathi v2.1.2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -806,9 +806,9 @@
       }
       .container {
         width: 100% !important;
-        max-width: 1240px !important;
+        max-width: 100% !important;
         margin: 0 !important;
-        padding: 20px 28px 32px 28px !important;
+        padding: 16px 28px 36px !important;
         box-sizing: border-box !important;
       }
     }
@@ -2339,8 +2339,17 @@
     #desktop-top-breadcrumb { font-size: 1.18rem !important; letter-spacing: -.03em !important; }
     .top-badge { background: #eaf5e4; border-color: #d6e9ce; color: #346744; }
     .top-badge .dot { background: #3f8a58; }
-    .container { max-width: 1360px; }
-    @media (min-width: 992px) { .container { max-width: 1360px !important; padding: 12px 32px 40px !important; } }
+    .container { width: 100%; max-width: 100%; }
+    @media (min-width: 992px) { .container { width: 100% !important; max-width: 100% !important; padding: 14px 28px 40px !important; } }
+    @media (min-width: 992px) and (max-width: 1180px) {
+      .dash-charts-grid { grid-template-columns: 1fr; }
+    }
+    .scan-item-row { display: grid; grid-template-columns: 2fr 70px 80px 85px 95px auto; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid #e2e8f0; }
+    @media (max-width: 639px) {
+      .scan-item-row { grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 0; }
+      .scan-item-row > :first-child { grid-column: 1 / -1; }
+      .scan-item-row > :last-child { justify-self: end; }
+    }
 
     .card { border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: var(--radius-lg); }
     .card-title { color: var(--text); letter-spacing: -.018em; }
@@ -2376,9 +2385,8 @@
       .dashboard-header-block { gap: 12px !important; margin-bottom: 16px !important; }
       .dash-title { font-size: 1.35rem !important; }
       .dash-sub { font-size: .77rem !important; }
-      .dashboard-header-actions { display: grid !important; grid-template-columns: 1fr 1fr; width: 100%; gap: 8px; }
-      .dashboard-header-actions .btn { width: 100%; min-height: 42px; justify-content: center; }
-      .dashboard-header-actions .btn-primary { grid-column: 1 / -1; }
+      #view-dashboard .dashboard-header-actions { display: flex !important; width: 100%; }
+      #view-dashboard .dashboard-header-actions .btn { width: 100%; min-height: 42px; justify-content: center; }
       .bento-performance-card { padding: 16px !important; margin-bottom: 14px !important; border-radius: 16px !important; }
       .bento-perf-grid { gap: 8px !important; }
       .bento-stat-col { padding: 10px !important; }
@@ -2647,8 +2655,8 @@
         <!-- Upload / Scan Invoice Workspace -->
         <div id="bill-upload-panel" style="display:none;margin-bottom:14px;">
           <div id="scan-drop-zone" style="border:2px dashed #94a3b8;border-radius:12px;padding:20px;text-align:center;background:#f8fafc;margin-bottom:12px;">
-            <div style="font-weight:800;font-size:0.98rem;color:#0f172a;margin-bottom:4px;">Upload or Scan Single / Multiple Invoices</div>
-            <div style="font-size:0.8rem;color:#64748b;margin-bottom:12px;">Supports photos (JPG, PNG, WebP) and PDFs. Automatically detects clients/suppliers, adds new stock items, updates quantities, and syncs the ledger.</div>
+            <div id="scan-upload-panel-title" style="font-weight:800;font-size:0.98rem;color:#0f172a;margin-bottom:4px;">Upload or Scan Single / Multiple Bills</div>
+            <div id="scan-upload-panel-desc" style="font-size:0.8rem;color:#64748b;margin-bottom:12px;">Supports photos (JPG, PNG, WebP) and PDFs. Save each scanned bill as a Sales Invoice or Purchase Bill — automatically syncing clients, suppliers, stock &amp; ledger.</div>
             <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
               <button type="button" class="btn btn-primary" onclick="document.getElementById('scan-file-input').click()">Choose File(s) / PDF</button>
               <button type="button" class="btn btn-accent" onclick="InvoiceScanner.openCameraCapture()">Scan with Camera</button>
@@ -2921,6 +2929,16 @@
           </div>
         </div>
 
+        <!-- Purchase Entry Mode Switch: Manual Entry vs Upload / Scan Bill -->
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;background:#f8fafc;padding:8px;border-radius:10px;border:1px solid #cbd5e1;">
+          <button type="button" id="pur-mode-btn-manual" class="btn btn-primary" style="flex:1;min-width:150px;font-weight:700;" onclick="InvoiceScanner.setPurchaseEntryMode('manual')">
+            Manual Entry
+          </button>
+          <button type="button" id="pur-mode-btn-upload" class="btn btn-secondary" style="flex:1;min-width:150px;font-weight:700;" onclick="InvoiceScanner.setPurchaseEntryMode('upload')">
+            Upload Bill / Scan with AI
+          </button>
+        </div>
+
         <form id="purchase-form" onsubmit="event.preventDefault(); savePurchaseBill();">
           <input type="hidden" id="pur_edit_id">
 
@@ -3116,17 +3134,9 @@
           <div class="dash-sub">Sales, collections &amp; stock overview</div>
         </div>
         <div class="dashboard-header-actions" style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <button type="button" class="btn btn-primary btn-sm" onclick="initDefaultForm(); switchView('create');">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            New Invoice
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="openAddPaymentModal()">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            Client Receipt
-          </button>
-          <button type="button" class="btn btn-outline btn-sm" onclick="openPurchaseModal()">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            Purchase Bill
+          <button type="button" class="btn btn-primary btn-sm" onclick="InvoiceScanner.openUploadWorkspace('auto')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Upload Bills
           </button>
         </div>
       </div>
@@ -4797,6 +4807,9 @@
     // Default Form Setup
     function initDefaultForm() {
       editingBillId = null;
+      if (typeof InvoiceScanner !== 'undefined' && typeof InvoiceScanner.setCreateEntryMode === 'function') {
+        InvoiceScanner.setCreateEntryMode('manual');
+      }
       const titleEl = document.getElementById('bill-form-title');
       if (titleEl) titleEl.innerText = 'New Tax Invoice';
       document.getElementById('bill_company_name').value = companyProfile.name || DEFAULT_PROFILE.name;
@@ -8534,6 +8547,9 @@
         addPurchaseItemRow();
       }
 
+      if (typeof InvoiceScanner !== 'undefined' && typeof InvoiceScanner.setPurchaseEntryMode === 'function') {
+        InvoiceScanner.setPurchaseEntryMode('manual');
+      }
       calculatePurchaseTotals();
       switchView('create-purchase');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -9557,7 +9573,7 @@
       const dateStr = new Date().toISOString().split('T')[0];
       const data = CompanyStore.exportAll();
       const fileContent = JSON.stringify(data, null, 2);
-      const defaultFileName = `Vyapar_Sathi_v2.1.0_All_Companies_Backup_${dateStr}.json`;
+      const defaultFileName = `Vyapar_Sathi_v2.1.2_All_Companies_Backup_${dateStr}.json`;
       const mimeType = 'application/json';
       const fileDesc = 'Vyapar Sathi Backup JSON File';
 

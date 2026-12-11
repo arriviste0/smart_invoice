@@ -1,4 +1,4 @@
-﻿/*
+/*
  * License service configuration.
  *
  * Before releasing an activation-protected build, replace SERVICE_URL with the
@@ -8,6 +8,6 @@
 window.VYAPAR_LICENSE_CONFIG = {
   SERVICE_URL: 'https://vyapar-sathi-activation.vyapar-sathi-activation.workers.dev',
   ENFORCED: true,
-  APP_VERSION: '2.1.0'
+  APP_VERSION: '2.1.2'
 };
 
