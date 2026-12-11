@@ -9,6 +9,7 @@ import base64
 import csv
 import io
 import json
+import math
 import os
 import re
 import threading
@@ -17,7 +18,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
-from PIL import Image, ImageEnhance
+from PIL import Image, ImageEnhance, ImageOps
 
 try:
     import pypdfium2 as pdfium
@@ -58,20 +59,43 @@ def get_ocr():
     if _OCR_ENGINE is None:
         try:
             _OCR_ENGINE = PaddleOCR(use_angle_cls=True, lang="en", show_log=False)
-        except TypeError:
-            # PaddleOCR 3.x removed show_log / renamed use_angle_cls
-            _OCR_ENGINE = PaddleOCR(lang="en")
+        except (TypeError, ValueError):
+            # PaddleOCR 3.x removed show_log and renamed use_angle_cls -> use_textline_orientation
+            try:
+                _OCR_ENGINE = PaddleOCR(use_textline_orientation=True, lang="en")
+            except (TypeError, ValueError):
+                _OCR_ENGINE = PaddleOCR(lang="en")
     return _OCR_ENGINE
 
 
-def preprocess_pil_for_ocr(img: Image.Image) -> np.ndarray:
-    img = img.convert("RGB")
+def _prepare_pil(img: Image.Image) -> Image.Image:
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        rgba = img.convert("RGBA")
+        bg.paste(rgba, mask=rgba.split()[3])
+        img = bg
+    else:
+        img = img.convert("RGB")
     w, h = img.size
-    if w < 1400:
-        scale = min(3.0, 1400.0 / max(1, w))
+    if w < 1800:
+        scale = min(3.2, 1800.0 / max(1, w))
         img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
-    img = ImageEnhance.Contrast(img).enhance(1.25)
-    return np.array(img)
+    elif max(w, h) > 2600:
+        scale = 2600.0 / float(max(w, h))
+        img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+    img = ImageOps.autocontrast(img, cutoff=1)
+    img = ImageEnhance.Contrast(img).enhance(1.18)
+    img = ImageEnhance.Sharpness(img).enhance(1.25)
+    # Pad edges so text touching borders/frames still triggers PaddleOCR text detection
+    img = ImageOps.expand(img, border=40, fill=(255, 255, 255))
+    return img
+
+
+def preprocess_pil_for_ocr(img: Image.Image) -> np.ndarray:
+    prepared = _prepare_pil(img)
+    # Convert RGB -> BGR expected by OpenCV/PaddleOCR kernels
+    return np.array(prepared)[:, :, ::-1].copy()
 
 
 def _extract_xlsx_lines(raw: bytes):
@@ -177,8 +201,7 @@ def extract_document_lines(name: str, mime_type: str, data_b64: str):
 
     is_pdf = "pdf" in low_mime or low_name.endswith(".pdf")
     if not is_pdf:
-        img_np = preprocess_pil_for_ocr(Image.open(io.BytesIO(raw)))
-        return cluster_lines(run_paddle_on_image(img_np))
+        return run_paddle_best_orientation(Image.open(io.BytesIO(raw)))
 
     # PDF: try embedded text first; run PaddleOCR on rendered pages if scanned
     lines = []
@@ -189,9 +212,8 @@ def extract_document_lines(name: str, mime_type: str, data_b64: str):
             if len(txt) >= 40:
                 lines.extend(ln.strip() for ln in txt.splitlines() if ln.strip())
             else:
-                pix = page.get_pixmap(dpi=210)
-                img_np = preprocess_pil_for_ocr(Image.open(io.BytesIO(pix.tobytes("png"))))
-                lines.extend(cluster_lines(run_paddle_on_image(img_np)))
+                pix = page.get_pixmap(dpi=240, alpha=False)
+                lines.extend(run_paddle_best_orientation(Image.open(io.BytesIO(pix.tobytes("png")))))
         return lines
 
     if pdfium is not None:
@@ -206,14 +228,79 @@ def extract_document_lines(name: str, mime_type: str, data_b64: str):
             if len(txt) >= 40:
                 lines.extend(ln.strip() for ln in txt.splitlines() if ln.strip())
             else:
-                bitmap = page.render(scale=2.2)
-                img_np = preprocess_pil_for_ocr(bitmap.to_pil())
-                lines.extend(cluster_lines(run_paddle_on_image(img_np)))
+                bitmap = page.render(scale=2.5)
+                lines.extend(run_paddle_best_orientation(bitmap.to_pil()))
         return lines
 
     raise RuntimeError(
         "PDF uploaded but neither pypdfium2 nor PyMuPDF is installed. Run: pip install pypdfium2"
     )
+
+
+def _score_boxes_and_lines(boxes):
+    lines = cluster_lines(boxes)
+    if not lines:
+        return -1, lines
+    joined = "\n".join(lines)
+    words = re.findall(r"[A-Za-z0-9]{2,}", joined)
+    kw_hits = len(re.findall(r"\b(?:tax|invoice|gstin|total|amount|qty|rate|hsn|date|bill|buyer|seller|cgst|sgst|igst|irn)\b", joined, re.I))
+    garbage = len(re.findall(r"[\\|{}\[\]]", joined))
+    score = len(words) * 2 + kw_hits * 15 - garbage * 2
+    return score, lines
+
+
+def run_paddle_best_orientation(pil_img: Image.Image):
+    prepared = _prepare_pil(pil_img)
+    best_boxes = run_paddle_on_image(np.array(prepared)[:, :, ::-1].copy())
+    best_score, best_lines = _score_boxes_and_lines(best_boxes)
+
+    # Retry rotated versions only when 0-deg extraction looks incomplete/garbled (e.g., sideways phone photo)
+    joined = "\n".join(best_lines)
+    looks_incomplete = len(best_lines) < 10 or (not GSTIN_RE.search(joined) and best_score < 60)
+    if looks_incomplete:
+        for angle in (90, 270, 180):
+            rot = prepared.rotate(angle, expand=True, fillcolor=(255, 255, 255))
+            boxes = run_paddle_on_image(np.array(rot)[:, :, ::-1].copy())
+            sc, lns = _score_boxes_and_lines(boxes)
+            if sc > best_score:
+                best_score, best_lines = sc, lns
+    return best_lines
+
+
+def _extract_poly_box(poly, text, conf=1.0):
+    t = str(text or "").strip()
+    if not t:
+        return None
+    # Drop ultra-low-confidence QR-code/border symbol hallucinations
+    alnum = re.sub(r"[^A-Za-z0-9]", "", t)
+    if conf < 0.35 and len(alnum) < 4:
+        return None
+    if len(alnum) == 0 and len(t) <= 3:
+        return None
+    ys = [float(p[1]) for p in poly]
+    xs = [float(p[0]) for p in poly]
+    dx = float(poly[1][0]) - float(poly[0][0]) if len(poly) >= 2 else 0.0
+    dy = float(poly[1][1]) - float(poly[0][1]) if len(poly) >= 2 else 0.0
+    h = max(10.0, max(ys) - min(ys))
+    angle = math.atan2(dy, dx) if dx > max(40.0, h * 2.5) and abs(dy) < dx else None
+    return (sum(ys) / len(ys), min(xs), h, t, angle)
+
+
+def _deskew_boxes(raw_boxes):
+    if not raw_boxes:
+        return []
+    angles = sorted(b[4] for b in raw_boxes if b[4] is not None)
+    med = angles[len(angles) // 2] if angles else 0.0
+    if not (0.008 < abs(med) < 0.35):
+        return [(b[0], b[1], b[2], b[3]) for b in raw_boxes]
+    c = math.cos(-med)
+    s = math.sin(-med)
+    out = []
+    for yc, xl, h, t, _ in raw_boxes:
+        xl_d = c * xl - s * yc
+        yc_d = s * xl + c * yc
+        out.append((yc_d, xl_d, h, t))
+    return out
 
 
 def run_paddle_on_image(img_np: np.ndarray):
@@ -232,19 +319,27 @@ def run_paddle_on_image(img_np: np.ndarray):
     if not raw:
         return boxes
 
-    # PaddleOCR 3.x returns list of dicts/Result objects with rec_texts / rec_polys
     first = raw[0] if isinstance(raw, list) and raw else raw
-    if isinstance(first, dict) or hasattr(first, "get") and "rec_texts" in first:
-        rec_texts = first.get("rec_texts") or []
-        rec_polys = first.get("rec_polys") or first.get("dt_polys") or []
+    # PaddleOCR 3.x OCRResult / dict / .json["res"]
+    res_obj = None
+    if isinstance(first, dict):
+        res_obj = first.get("res") if "res" in first and isinstance(first.get("res"), dict) else first
+    elif hasattr(first, "json") and isinstance(first.json, dict):
+        res_obj = first.json.get("res") or first.json
+    elif hasattr(first, "get") and "rec_texts" in first:
+        res_obj = first
+
+    if res_obj and ("rec_texts" in res_obj):
+        rec_texts = res_obj.get("rec_texts") or []
+        rec_scores = res_obj.get("rec_scores") or []
+        rec_polys = res_obj.get("rec_polys") or res_obj.get("dt_polys") or []
         for idx, text in enumerate(rec_texts):
-            if not text or not str(text).strip():
-                continue
+            conf = float(rec_scores[idx]) if idx < len(rec_scores) else 1.0
             poly = rec_polys[idx] if idx < len(rec_polys) else [[0, idx * 20], [100, idx * 20], [100, idx * 20 + 16], [0, idx * 20 + 16]]
-            ys = [float(p[1]) for p in poly]
-            xs = [float(p[0]) for p in poly]
-            boxes.append((sum(ys) / len(ys), min(xs), max(10.0, max(ys) - min(ys)), str(text).strip()))
-        return boxes
+            box = _extract_poly_box(poly, text, conf)
+            if box:
+                boxes.append(box)
+        return _deskew_boxes(boxes)
 
     # PaddleOCR 2.x returns [[ [poly, (text, conf)], ... ]]
     entries = first if isinstance(first, list) else []
@@ -252,13 +347,15 @@ def run_paddle_on_image(img_np: np.ndarray):
         if not item or len(item) < 2:
             continue
         poly, rec = item[0], item[1]
-        text = rec[0] if isinstance(rec, (list, tuple)) else str(rec)
-        if not text or not str(text).strip():
-            continue
-        ys = [float(p[1]) for p in poly]
-        xs = [float(p[0]) for p in poly]
-        boxes.append((sum(ys) / len(ys), min(xs), max(10.0, max(ys) - min(ys)), str(text).strip()))
-    return boxes
+        if isinstance(rec, (list, tuple)):
+            text = rec[0]
+            conf = float(rec[1]) if len(rec) > 1 and rec[1] is not None else 1.0
+        else:
+            text, conf = str(rec), 1.0
+        box = _extract_poly_box(poly, text, conf)
+        if box:
+            boxes.append(box)
+    return _deskew_boxes(boxes)
 
 
 def cluster_lines(boxes):
@@ -337,21 +434,40 @@ def parse_invoice_lines(lines, company_hint=None):
     full_text = "\n".join(lines)
 
     gstins = []
+    def _push_gstin(cand: str):
+        s = re.sub(r"[^A-Z0-9]", "", str(cand or "").upper())
+        if len(s) == 16 and s[14] == s[15]:
+            s = s[:15]
+        if len(s) != 15:
+            return
+        to_digit = {"O": "0", "Q": "0", "D": "0", "I": "1", "L": "1", "Z": "2", "S": "5", "B": "8"}
+        to_alpha = {"0": "O", "1": "I", "5": "S", "8": "B"}
+        chars = list(s)
+        for idx in (0, 1, 7, 8, 9, 10):
+            chars[idx] = to_digit.get(chars[idx], chars[idx])
+        for idx in (2, 3, 4, 5, 6, 11):
+            chars[idx] = to_alpha.get(chars[idx], chars[idx])
+        if chars[13] in ("2", "7"):
+            chars[13] = "Z"
+        fixed = "".join(chars)
+        if GSTIN_RE.match(fixed) and fixed not in gstins:
+            gstins.append(fixed)
+
     for match in GSTIN_RE.findall(full_text):
-        g = match.upper()
-        if g not in gstins:
-            gstins.append(g)
+        _push_gstin(match)
+    for match in re.findall(r"\bGST(?:IN)?\s*(?:\/UIN)?\s*[:#-]?\s*([A-Z0-9]{15,16})\b", full_text, re.I):
+        _push_gstin(match)
 
     invoice_no = ""
     for ln in lines:
         m = re.search(
-            r"(?:invoice|bill|inv)\s*(?:no\.?|number|#|:)\s*[:#-]?\s*([A-Z0-9][A-Z0-9/_-]{1,24})",
+            r"(?:tax\s*invoice|invoice|bill|inv|doc(?:ument)?)\s*(?:no\.?|number|#|:)\s*[:#-]?\s*([A-Z0-9][A-Z0-9/_-]{1,28})",
             ln,
             re.I,
         )
         if m:
             candidate = m.group(1).strip()
-            if not re.match(r"^(date|dt|to|gstin)$", candidate, re.I):
+            if not re.match(r"^(date|dt|to|gstin|no|number)$", candidate, re.I):
                 invoice_no = candidate
                 break
 
@@ -395,22 +511,28 @@ def parse_invoice_lines(lines, company_hint=None):
             break
 
     if not seller_name:
-        for idx, ln in enumerate(lines[:10]):
-            clean = ln.strip()
-            if not clean or re.search(r"tax\s*invoice|original|duplicate|gstin|phone|mobile|email|date|invoice\s*no|bill\s*to|billed\s*to|sold\s*to|buyer|customer|party|consignee", clean, re.I):
+        meta_skip_re = re.compile(r"tax\s*invoice|original|duplicate|triplicate|recipient|e-?invoice|irn\b|ack\.?\s*(?:no|date)|gstin|phone|mobile|email|date|invoice\s*no|doc(?:ument)?\s*no|bill\s*to|billed\s*to|sold\s*to|buyer|customer|party|consignee|description\s*of\s*goods|particulars|hsn|qty|rate|amount", re.I)
+        for idx, ln in enumerate(lines[:12]):
+            left = ln.split("  ")[0].strip()
+            if not left or len(re.sub(r"[^A-Za-z0-9]", "", left)) < 3 or meta_skip_re.search(left):
                 continue
-            seller_name = clean.split("  ")[0].strip()
+            seller_name = left
             if idx + 1 < len(lines):
                 nxt = lines[idx + 1].split("  ")[0].strip()
-                if not GSTIN_RE.search(nxt) and not re.search(r"bill\s*to|buyer|consignee", nxt, re.I):
+                if nxt and not GSTIN_RE.search(nxt) and not meta_skip_re.search(nxt):
                     seller_address = nxt
             break
 
     for idx, ln in enumerate(lines):
-        m = re.search(r"(?:billed?\s*to|buyer|party|customer|consignee|m/s\.?)\s*[:\-]?\s*(.*)", ln, re.I)
+        left_col = ln.split("  ")[0].strip()
+        m = re.search(r"(?:details\s*of\s*(?:receiver|buyer)|buyer\s*\(\s*bill\s*to\s*\)|consignee\s*\(\s*ship\s*to\s*\)|billed?\s*to|bill\s*to|sold\s*to|consignee|buyer|party|customer|m/s\.?)\s*[:\-]?\s*(.*)", left_col, re.I)
+        if not m and left_col != ln:
+            m = re.search(r"(?:details\s*of\s*(?:receiver|buyer)|buyer\s*\(\s*bill\s*to\s*\)|consignee\s*\(\s*ship\s*to\s*\)|billed?\s*to|bill\s*to|sold\s*to|consignee|buyer|party|customer|m/s\.?)\s*[:\-]?\s*(.*)", ln, re.I)
         if m:
-            rest = m.group(1).split("  ")[0].strip()
-            if rest and not re.search(r"^(details|name|address|gstin)$", rest, re.I):
+            rest = m.group(1).split("  ")[0].strip(" :)-")
+            if rest and re.search(r"^(?:doc(?:ument)?\s*no|invoice\s*no|bill\s*no|date|dated|irn|ack)\b", rest, re.I):
+                rest = ""
+            if rest and not re.search(r"^(details|name|address|gstin|bill\s*to|ship\s*to|recipient)$", rest, re.I):
                 buyer_name = rest
             elif idx + 1 < len(lines):
                 buyer_name = lines[idx + 1].split("  ")[0].strip()
@@ -446,8 +568,8 @@ def parse_invoice_lines(lines, company_hint=None):
             break
 
     start_idx = header_idx + 1 if header_idx >= 0 else 0
-    stop_re = re.compile(r"^(?:sub\s*-?\s*total|taxable\s*(?:value|amount)|grand\s*total|net\s*(?:total|payable|amount)|total\s*(?:amount|payable|tax|gst)?\b|amount\s*(?:due|payable|in\s*words)|balance\s*due|rupees\s*in\s*words|cgst|sgst|igst|bank\s*details|terms|for\s+)", re.I)
-    skip_re = re.compile(r"(?:tax\s*invoice|invoice\s*(?:no|#|date)|bill\s*(?:no|date|to)|billed\s*to|sold\s*to|ship\s*to|gstin|pan\s*no|phone|mobile|email|place\s*of\s*supply|vehicle\s*no|description|particulars|hsn\s*/\s*sac|\b(?:date|dated|status)\s*:)", re.I)
+    stop_re = re.compile(r"^(?:sub\s*-?\s*total|taxable\s*(?:value|amount)|grand\s*total|net\s*(?:total|payable|amount)|total\s*(?:amount|payable|tax|gst|invoice\s*value)?\b|amount\s*(?:due|payable|in\s*words)|balance\s*due|rupees\s*in\s*words|cgst|sgst|igst|bank\s*details|terms|for\s+)", re.I)
+    skip_re = re.compile(r"(?:tax\s*invoice|original\s*for|e-?invoice|^\s*irn\b|ack\.?\s*(?:no|date)|invoice\s*(?:no|#|date)|doc(?:ument)?\s*no|bill\s*(?:no|date|to)|billed\s*to|sold\s*to|ship\s*to|gstin|pan\s*no|phone|mobile|email|ifsc|account\s*no|place\s*of\s*supply|vehicle\s*no|description|particulars|hsn\s*/\s*sac|\b(?:date|dated|status)\s*:)", re.I)
 
     for ln in lines[start_idx:]:
         if stop_re.match(ln):

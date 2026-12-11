@@ -11998,15 +11998,19 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
     });
   }
 
-  function enhanceImageForOcr(dataUrl) {
+  function enhanceImageForOcr(dataUrl, opts = {}) {
+    const mode = opts.mode || 'clean';
+    const rotateDeg = opts.rotateDeg || 0;
     return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
-        const minW = 1600;
-        const maxW = 2400;
-        let { width, height } = img;
+        const swap = rotateDeg === 90 || rotateDeg === 270;
+        let width = swap ? img.height : img.width;
+        let height = swap ? img.width : img.height;
+        const minW = 1800;
+        const maxW = 2600;
         if (width < minW) {
-          const s = Math.min(3, minW / Math.max(1, width));
+          const s = Math.min(3.2, minW / Math.max(1, width));
           width = Math.round(width * s);
           height = Math.round(height * s);
         } else if (width > maxW) {
@@ -12014,20 +12018,107 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
           width = Math.round(width * s);
           height = Math.round(height * s);
         }
+        const pad = 36;
         const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
+        canvas.width = width + pad * 2;
+        canvas.height = height + pad * 2;
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.save();
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        if (rotateDeg) ctx.rotate((rotateDeg * Math.PI) / 180);
+        const drawW = swap ? height : width;
+        const drawH = swap ? width : height;
+        ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+        ctx.restore();
+
         try {
-          const imgData = ctx.getImageData(0, 0, width, height);
+          const cw = canvas.width;
+          const ch = canvas.height;
+          const imgData = ctx.getImageData(0, 0, cw, ch);
           const d = imgData.data;
-          for (let i = 0; i < d.length; i += 4) {
-            const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-            const boosted = Math.max(0, Math.min(255, (lum - 128) * 1.45 + 128));
-            d[i] = d[i + 1] = d[i + 2] = boosted;
+          const total = cw * ch;
+          const gray = new Uint8Array(total);
+          for (let p = 0, i = 0; p < total; p++, i += 4) {
+            gray[p] = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+          }
+
+          // Coarse block white-point background estimation to remove shadows/lighting tint
+          const gCols = 24;
+          const gRows = 24;
+          const bgGrid = new Float32Array(gCols * gRows);
+          const cellW = cw / gCols;
+          const cellH = ch / gRows;
+          for (let gy = 0; gy < gRows; gy++) {
+            const y0 = Math.floor(gy * cellH);
+            const y1 = Math.min(ch, Math.ceil((gy + 1) * cellH));
+            for (let gx = 0; gx < gCols; gx++) {
+              const x0 = Math.floor(gx * cellW);
+              const x1 = Math.min(cw, Math.ceil((gx + 1) * cellW));
+              let top1 = 0, top2 = 0;
+              const stepY = Math.max(1, Math.floor((y1 - y0) / 8));
+              const stepX = Math.max(1, Math.floor((x1 - x0) / 8));
+              for (let y = y0; y < y1; y += stepY) {
+                const rowOff = y * cw;
+                for (let x = x0; x < x1; x += stepX) {
+                  const v = gray[rowOff + x];
+                  if (v >= top1) { top2 = top1; top1 = v; }
+                  else if (v > top2) { top2 = v; }
+                }
+              }
+              bgGrid[gy * gCols + gx] = Math.max(95, (top1 + top2) * 0.5 || 245);
+            }
+          }
+
+          const norm = new Uint8Array(total);
+          const hist = mode === 'binary' ? new Uint32Array(256) : null;
+          for (let y = 0; y < ch; y++) {
+            const fy = Math.min(gRows - 1.001, (y / Math.max(1, ch - 1)) * (gRows - 1));
+            const gy0 = Math.floor(fy), wy = fy - gy0;
+            const gy1 = Math.min(gRows - 1, gy0 + 1);
+            const rowOff = y * cw;
+            for (let x = 0; x < cw; x++) {
+              const fx = Math.min(gCols - 1.001, (x / Math.max(1, cw - 1)) * (gCols - 1));
+              const gx0 = Math.floor(fx), wx = fx - gx0;
+              const gx1 = Math.min(gCols - 1, gx0 + 1);
+              const bg00 = bgGrid[gy0 * gCols + gx0];
+              const bg10 = bgGrid[gy0 * gCols + gx1];
+              const bg01 = bgGrid[gy1 * gCols + gx0];
+              const bg11 = bgGrid[gy1 * gCols + gx1];
+              const bg = (bg00 * (1 - wx) + bg10 * wx) * (1 - wy) + (bg01 * (1 - wx) + bg11 * wx) * wy;
+              let v = Math.min(255, Math.round((gray[rowOff + x] / bg) * 248));
+              if (mode === 'clean') {
+                v = v > 218 ? 255 : Math.max(0, Math.min(255, Math.round((v - 16) * 1.1)));
+              }
+              norm[rowOff + x] = v;
+              if (hist) hist[v]++;
+            }
+          }
+
+          let threshold = 170;
+          if (hist) {
+            let sumAll = 0;
+            for (let t = 0; t < 256; t++) sumAll += t * hist[t];
+            let sumB = 0, wB = 0, maxVar = -1;
+            for (let t = 0; t < 256; t++) {
+              wB += hist[t];
+              if (!wB) continue;
+              const wF = total - wB;
+              if (!wF) break;
+              sumB += t * hist[t];
+              const mB = sumB / wB;
+              const mF = (sumAll - sumB) / wF;
+              const between = wB * wF * (mB - mF) * (mB - mF);
+              if (between > maxVar) { maxVar = between; threshold = t; }
+            }
+            threshold = Math.max(115, Math.min(215, threshold));
+          }
+
+          for (let p = 0, i = 0; p < total; p++, i += 4) {
+            const val = hist ? (norm[p] > threshold ? 255 : 0) : norm[p];
+            d[i] = d[i + 1] = d[i + 2] = val;
+            d[i + 3] = 255;
           }
           ctx.putImageData(imgData, 0, 0);
         } catch (_) {}
@@ -12038,7 +12129,38 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
     });
   }
 
-  function imageFileToDataUrl(file, maxEdge = 2000) {
+  function scoreOcrText(text) {
+    const t = String(text || '');
+    const words = (t.match(/[A-Za-z0-9]{2,}/g) || []).length;
+    const kwHits = (t.match(/\b(?:tax|invoice|gstin|total|amount|qty|rate|hsn|date|bill|buyer|seller|cgst|sgst|igst|irn)\b/gi) || []).length;
+    const gstinHits = (t.match(/\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/gi) || []).length;
+    const garbage = (t.match(/[\\|{}\[\]~^]/g) || []).length;
+    return { score: words * 2 + kwHits * 15 + gstinHits * 35 - garbage * 2, words, gstinHits };
+  }
+
+  async function recognizeBestText(Tesseract, dataUrl) {
+    const runPass = async (opts) => {
+      const prep = await enhanceImageForOcr(dataUrl, opts);
+      const res = await Tesseract.recognize(prep, 'eng', { preserve_interword_spaces: '1' });
+      const text = (res && res.data && res.data.text) ? res.data.text : '';
+      return { text, ...scoreOcrText(text) };
+    };
+
+    let best = await runPass({ mode: 'clean', rotateDeg: 0 });
+    if (best.score < 55 || (best.gstinHits === 0 && best.words < 18)) {
+      const bin = await runPass({ mode: 'binary', rotateDeg: 0 });
+      if (bin.score > best.score) best = bin;
+    }
+    if (best.score < 35) {
+      for (const deg of [90, 270]) {
+        const rot = await runPass({ mode: 'clean', rotateDeg: deg });
+        if (rot.score > best.score) best = rot;
+      }
+    }
+    return best.text;
+  }
+
+  function imageFileToDataUrl(file, maxEdge = 2600) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
       const img = new Image();
@@ -12052,9 +12174,12 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
-        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
         URL.revokeObjectURL(url);
-        resolve(canvas.toDataURL('image/jpeg', 0.9));
+        resolve(canvas.toDataURL('image/jpeg', 0.94));
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
@@ -12178,7 +12303,7 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       return { dataUrls: [await imageFileToDataUrl(queuedItem.file)], textContent: '' };
     }
 
-    // PDF: extract both embedded text (if digital) and rendered page images (for scanned PDFs)
+    // PDF: extract line-grouped text (if digital) and white-backed rendered page images (for scanned PDFs)
     const pdfjs = await ensurePdfJs();
     const buf = await queuedItem.file.arrayBuffer();
     const pdf = await pdfjs.getDocument({ data: buf }).promise;
@@ -12188,15 +12313,29 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       const page = await pdf.getPage(p);
       try {
         const tc = await page.getTextContent();
-        const pageStr = (tc.items || []).map(it => it.str || '').join(' ').trim();
+        const rows = [];
+        for (const it of (tc.items || [])) {
+          const s = (it.str || '').trim();
+          if (!s) continue;
+          const x = it.transform ? it.transform[4] : 0;
+          const y = it.transform ? it.transform[5] : 0;
+          const row = rows.find(r => Math.abs(r.y - y) <= 4);
+          if (row) row.tokens.push({ x, s });
+          else rows.push({ y, tokens: [{ x, s }] });
+        }
+        rows.sort((a, b) => b.y - a.y);
+        const pageStr = rows.map(r => r.tokens.sort((a, b) => a.x - b.x).map(t => t.s).join('  ')).join('\n').trim();
         if (pageStr) textPages.push(pageStr);
       } catch (_) {}
-      const viewport = page.getViewport({ scale: 2.0 });
+      const viewport = page.getViewport({ scale: 2.5 });
       const canvas = document.createElement('canvas');
       canvas.width = viewport.width;
       canvas.height = viewport.height;
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-      pages.push(canvas.toDataURL('image/jpeg', 0.9));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      pages.push(canvas.toDataURL('image/jpeg', 0.94));
     }
     return { dataUrls: pages, textContent: textPages.join('\n') };
   }
@@ -12820,9 +12959,7 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
               setStockStatus(`Browser OCR (${i + 1}/${stockQueuedFiles.length}): ${q.name}...`, true, false);
               const Tesseract = await ensureTesseract();
               for (const u of docInput.dataUrls) {
-                const prep = await enhanceImageForOcr(u);
-                const res = await Tesseract.recognize(prep, 'eng', { preserve_interword_spaces: '1' });
-                txt += '\n' + (res && res.data ? res.data.text : '');
+                txt += '\n' + await recognizeBestText(Tesseract, u);
               }
             }
             extracted.push(...normalizeScannedStockItems(parseStockFromText(txt)));
@@ -12863,7 +13000,26 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
     const lines = String(text || '').split(/\r?\n/).map(l => l.replace(/[\t]+/g, '  ').trim()).filter(Boolean);
     const fullText = lines.join('\n');
     const hint = getCompanyHint();
-    const gstins = Array.from(new Set((fullText.match(/\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/gi) || []).map(g => g.toUpperCase())));
+    const gstins = [];
+    const pushGstin = (cand) => {
+      let s = String(cand || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (s.length === 16 && s[14] === s[15]) s = s.slice(0, 15);
+      if (s.length !== 15) return;
+      const toDigit = (ch) => ({ O: '0', Q: '0', D: '0', I: '1', L: '1', Z: '2', S: '5', B: '8' }[ch] || ch);
+      const toAlpha = (ch) => ({ '0': 'O', '1': 'I', '5': 'S', '8': 'B' }[ch] || ch);
+      const chars = s.split('');
+      for (const idx of [0, 1, 7, 8, 9, 10]) chars[idx] = toDigit(chars[idx]);
+      for (const idx of [2, 3, 4, 5, 6, 11]) chars[idx] = toAlpha(chars[idx]);
+      if (chars[13] === '2' || chars[13] === '7') chars[13] = 'Z';
+      const fixed = chars.join('');
+      if (/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(fixed) && !gstins.includes(fixed)) {
+        gstins.push(fixed);
+      }
+    };
+    (fullText.match(/\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/gi) || []).forEach(pushGstin);
+    for (const m of fullText.matchAll(/\bGST(?:IN)?\s*(?:\/UIN)?\s*[:#-]?\s*([A-Z0-9]{15,16})\b/gi)) {
+      pushGstin(m[1]);
+    }
 
     const cleanFieldVal = (v) => String(v || '')
       .split(/\s+(?:invoice|inv|bill)\s*(?:no|#|date)|(?:\bdate\b|\bgstin\b|\bphone\b|\bpage\b)\s*:/i)[0]
@@ -12872,8 +13028,8 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
 
     let invoiceNo = '';
     for (const ln of lines) {
-      const m = ln.match(/(?:tax\s*invoice|invoice|inv|bill|receipt|voucher)\s*(?:no\.?|number|num|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\/_-]{1,28})/i) ||
-                ln.match(/(?:invoice|inv|bill)\s*#\s*([A-Z0-9][A-Z0-9\/_-]{1,28})/i);
+      const m = ln.match(/(?:tax\s*invoice|invoice|inv|bill|doc(?:ument)?|receipt|voucher)\s*(?:no\.?|number|num|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\/_-]{1,28})/i) ||
+                ln.match(/(?:invoice|inv|bill|doc)\s*#\s*([A-Z0-9][A-Z0-9\/_-]{1,28})/i);
       if (m && !/^(date|dt|to|gstin|no|number|amount|total)$/i.test(m[1])) {
         invoiceNo = m[1].trim();
         break;
@@ -12919,32 +13075,36 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
       if (dm) date = parseDateToken(dm[1]);
     }
 
-    const isMetaLine = (s) => /^(?:tax\s*invoice|invoice|original|duplicate|triplicate|gstin|pan|cin|tel|phone|mob|mobile|email|e-mail|www\.|http|page\s*\d|date|invoice\s*no|bill\s*no)/i.test(s);
+    const isMetaLine = (s) => /^(?:tax\s*invoice|invoice|original|duplicate|triplicate|recipient|e-?invoice|irn\b|ack\.?\s*(?:no|date)|gstin|pan|cin|tel|phone|mob|mobile|email|e-mail|www\.|http|page\s*\d|date|invoice\s*no|doc(?:ument)?\s*no|bill\s*no|description\s*of\s*goods|particulars|hsn|qty|rate|amount)/i.test(s);
 
     let sellerName = '';
     let sellerAddress = '';
     for (let i = 0; i < lines.length; i++) {
-      const sm = lines[i].match(/^\s*(?:details\s*of\s*supplier|supplier(?:\s*name)?|seller(?:\s*name)?|vendor(?:\s*name)?|sold\s*by|billed?\s*by)\s*(?:[:\-]+\s*(.*)|$)/i);
+      const leftCol = lines[i].split(/\s{2,}/)[0].trim();
+      const sm = leftCol.match(/^\s*(?:details\s*of\s*supplier|supplier(?:\s*name)?|seller(?:\s*name)?|vendor(?:\s*name)?|sold\s*by|billed?\s*by)\s*(?:[:\-]+\s*(.*)|$)/i);
       if (!sm) continue;
       let val = cleanFieldVal(sm[1] || '');
       if (/^(?:details|name|address|gstin)$/i.test(val)) val = '';
-      if (!val && i + 1 < lines.length) val = cleanFieldVal(lines[i + 1]);
+      if (!val && i + 1 < lines.length) val = cleanFieldVal(lines[i + 1].split(/\s{2,}/)[0]);
       if (val && !isMetaLine(val)) {
         sellerName = val;
-        if (i + 1 < lines.length && cleanFieldVal(lines[i + 1]) !== val && !isMetaLine(lines[i + 1])) {
-          sellerAddress = cleanFieldVal(lines[i + 1]);
+        const nxtCol = i + 1 < lines.length ? cleanFieldVal(lines[i + 1].split(/\s{2,}/)[0]) : '';
+        if (nxtCol && nxtCol !== val && !isMetaLine(nxtCol)) {
+          sellerAddress = nxtCol;
         }
         break;
       }
     }
     if (!sellerName) {
-      for (let i = 0; i < Math.min(lines.length, 10); i++) {
-        const cand = cleanFieldVal(lines[i]);
-        if (!cand || cand.length < 3 || isMetaLine(cand) || /^\d+$/.test(cand)) continue;
-        if (/(?:bill\s*to|billed\s*to|sold\s*to|ship\s*to|buyer|customer|client|party|consignee|m\/s|^to\s*[,:])/i.test(lines[i])) continue;
+      for (let i = 0; i < Math.min(lines.length, 12); i++) {
+        const leftCol = lines[i].split(/\s{2,}/)[0].trim();
+        const cand = cleanFieldVal(leftCol);
+        if (!cand || cand.replace(/[^A-Za-z0-9]/g, '').length < 3 || isMetaLine(cand) || /^\d+$/.test(cand)) continue;
+        if (/(?:bill\s*to|billed\s*to|sold\s*to|ship\s*to|buyer|customer|client|party|consignee|m\/s|^to\s*[,:])/i.test(cand)) continue;
         sellerName = cand;
-        if (i + 1 < lines.length && !isMetaLine(lines[i + 1]) && !/(?:bill\s*to|billed\s*to|sold\s*to|buyer|customer|client|party|consignee|m\/s)/i.test(lines[i + 1])) {
-          sellerAddress = cleanFieldVal(lines[i + 1]);
+        const nxtCol = i + 1 < lines.length ? cleanFieldVal(lines[i + 1].split(/\s{2,}/)[0]) : '';
+        if (nxtCol && !isMetaLine(nxtCol) && !/(?:bill\s*to|billed\s*to|sold\s*to|buyer|customer|client|party|consignee|m\/s)/i.test(nxtCol)) {
+          sellerAddress = nxtCol;
         }
         break;
       }
@@ -12954,17 +13114,20 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
     let buyerAddress = '';
     let buyerEndIdx = -1;
     for (let i = 0; i < lines.length; i++) {
-      const m = lines[i].match(/(?:details\s*of\s*(?:receiver|buyer)|billed?\s*to|bill\s*to|sold\s*to|ship\s*to|consignee|m\/s\.?|(?:buyer|party|customer|client)(?:\s*name)?\s*[:\-]|^to\s*[,:])\s*[:\-]?\s*(.*)/i);
+      const leftCol = lines[i].split(/\s{2,}/)[0].trim();
+      const buyerRe = /(?:details\s*of\s*(?:receiver|buyer)|buyer\s*\(\s*bill\s*to\s*\)|consignee\s*\(\s*ship\s*to\s*\)|billed?\s*to|bill\s*to|sold\s*to|ship\s*to|consignee|m\/s\.?|(?:buyer|party|customer|client)(?:\s*name)?\s*[:\-]|^to\s*[,:])\s*[:\-]?\s*(.*)/i;
+      const m = leftCol.match(buyerRe) || (leftCol !== lines[i] ? lines[i].match(buyerRe) : null);
       if (!m) continue;
-      let first = cleanFieldVal(m[1]);
-      if (/^(?:details|name|address|gstin|party|client|buyer|customer|receiver)$/i.test(first)) first = '';
+      let first = cleanFieldVal(m[1].split(/\s{2,}/)[0]).replace(/^\)+/, '').trim();
+      if (/^(?:doc(?:ument)?\s*no|invoice\s*no|bill\s*no|date|dated|irn|ack)\b/i.test(first)) first = '';
+      if (/^(?:details|name|address|gstin|party|client|buyer|customer|receiver|bill\s*to|ship\s*to|recipient)$/i.test(first)) first = '';
       let nextIdx = i + 1;
       if (first) {
         buyerName = first;
         buyerEndIdx = i;
       } else {
         while (nextIdx < lines.length && nextIdx <= i + 3) {
-          const cand = cleanFieldVal(lines[nextIdx]);
+          const cand = cleanFieldVal(lines[nextIdx].split(/\s{2,}/)[0]);
           nextIdx++;
           if (cand && !isMetaLine(cand) && !/^(?:address|gstin|phone)/i.test(cand)) {
             buyerName = cand;
@@ -13002,8 +13165,8 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
     // Parse line items: detect table header if present, otherwise parse body rows after party block
     const headerIdx = lines.findIndex(l => /(?:description|particulars|item|product|goods|material|service)/i.test(l) && /(?:qty|quantity|rate|price|amount|total|hsn)/i.test(l));
     const startIdx = headerIdx >= 0 ? headerIdx + 1 : Math.max(0, buyerEndIdx + 1);
-    const stopRe = /^(?:sub\s*-?\s*total|taxable\s*(?:value|amount)|grand\s*total|net\s*(?:total|payable|amount)|total\s*(?:amount|payable|tax|gst)?\b|amount\s*(?:due|payable|in\s*words)|balance\s*due|rupees\s*in\s*words|cgst|sgst|igst|bank\s*details|terms|for\s+)/i;
-    const skipLineRe = /(?:tax\s*invoice|invoice\s*(?:no|#|date)|bill\s*(?:no|date|to)|billed\s*to|sold\s*to|ship\s*to|gstin|pan\s*no|phone|mobile|email|place\s*of\s*supply|vehicle\s*no|description|particulars|hsn\s*\/\s*sac|\b(?:date|dated|status)\s*:)/i;
+    const stopRe = /^(?:sub\s*-?\s*total|taxable\s*(?:value|amount)|grand\s*total|net\s*(?:total|payable|amount)|total\s*(?:amount|payable|tax|gst|invoice\s*value)?\b|amount\s*(?:due|payable|in\s*words)|balance\s*due|rupees\s*in\s*words|cgst|sgst|igst|bank\s*details|terms|for\s+)/i;
+    const skipLineRe = /(?:tax\s*invoice|original\s*for|e-?invoice|^\s*irn\b|ack\.?\s*(?:no|date)|invoice\s*(?:no|#|date)|doc(?:ument)?\s*no|bill\s*(?:no|date|to)|billed\s*to|sold\s*to|ship\s*to|gstin|pan\s*no|phone|mobile|email|ifsc|account\s*no|place\s*of\s*supply|vehicle\s*no|description|particulars|hsn\s*\/\s*sac|\b(?:date|dated|status)\s*:)/i;
 
     const parseNum = (tok) => {
       const cleaned = String(tok || '').replace(/[₹$€£,\s]|Rs\.?/gi, '');
@@ -13249,9 +13412,7 @@ window.VYAPAR_OCR_CONFIG = {"aiProvider":"groq","paddleUrl":"http://127.0.0.1:87
               setStatus(`Browser OCR (${idxLabel}): ${q.name}...`, true, false);
               const Tesseract = await ensureTesseract();
               for (const u of docInput.dataUrls) {
-                const prep = await enhanceImageForOcr(u);
-                const res = await Tesseract.recognize(prep, 'eng', { preserve_interword_spaces: '1' });
-                txt += '\n' + (res && res.data ? res.data.text : '');
+                txt += '\n' + await recognizeBestText(Tesseract, u);
               }
             }
             return txt;
