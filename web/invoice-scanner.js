@@ -430,8 +430,8 @@
     }
     if (descEl) {
       descEl.textContent = defaultUploadContext === 'purchase'
-        ? 'Supports supplier bills (JPG, PNG, WebP, PDF). Scans with AI or Local OCR, adds new stock items & supplier details automatically.'
-        : 'Supports photos (JPG, PNG, WebP) and PDFs. Save each scanned bill as a Sales Invoice or Purchase Bill — automatically syncing clients, suppliers, stock & ledger.';
+        ? 'Supports supplier bills (JPG, PNG, WebP, PDF, Excel, CSV). Scans with AI, adding new stock items & supplier details automatically.'
+        : 'Supports photos (JPG, PNG, WebP), PDFs, Excel, and CSV. Save each scanned bill as a Sales Invoice or Purchase Bill — automatically syncing clients, suppliers, stock & ledger.';
     }
   }
 
@@ -526,22 +526,6 @@
   async function checkPaddleHealth() {
     const badge = document.getElementById('paddle-health-badge');
     if (!badge) return false;
-    const url = loadSettings().paddleUrl.replace(/\/$/, '');
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 1400);
-      const res = await fetch(url + '/health', { signal: ctrl.signal });
-      clearTimeout(timer);
-      if (res.ok) {
-        badge.textContent = 'Local PaddleOCR server connected';
-        badge.style.background = '#dcfce7';
-        badge.style.color = '#166534';
-        return true;
-      }
-    } catch (_) {}
-    badge.textContent = 'Local server offline (will use browser OCR fallback or start Start-PaddleOCR.bat)';
-    badge.style.background = '#fef3c7';
-    badge.style.color = '#92400e';
     return false;
   }
 

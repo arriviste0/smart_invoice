@@ -2648,7 +2648,7 @@
             Manual Entry
           </button>
           <button type="button" id="mode-btn-upload" class="btn btn-secondary" style="flex:1;min-width:150px;font-weight:700;" onclick="InvoiceScanner.setCreateEntryMode('upload')">
-            Upload / Scan Invoice (AI / OCR)
+            Upload / Scan Invoice (AI)
           </button>
         </div>
 
@@ -2675,17 +2675,18 @@
           </div>
           <div id="scan-file-queue" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-bottom:12px;"></div>
 
-          <!-- Choose AI or Local (PaddleOCR) after upload -->
+          <!-- Scan uploaded document(s) with AI -->
           <div id="scan-engine-choice" style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;padding:14px;margin-bottom:14px;">
-            <div style="font-weight:800;font-size:0.88rem;color:#0f172a;margin-bottom:10px;">Choose how to scan the uploaded document(s):</div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
+            <div style="font-weight:800;font-size:0.88rem;color:#0f172a;margin-bottom:10px;">Scan uploaded document(s) with AI:</div>
+            <div style="display:grid;grid-template-columns:1fr;gap:10px;">
               <div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;justify-content:space-between;">
                 <div>
                   <div style="font-weight:800;font-size:0.9rem;color:#0f172a;">Scan with AI</div>
-                  <div style="font-size:0.76rem;color:#64748b;margin-top:4px;">Smart cloud AI extraction for printed &amp; handwritten bills, GST tables, and multi-page invoices. Uses the AI provider configured in Settings.</div>
+                  <div style="font-size:0.76rem;color:#64748b;margin-top:4px;">Smart AI extraction for printed &amp; handwritten bills, GST tables, PDFs, Excel/CSV, and multi-page invoices.</div>
                 </div>
                 <button type="button" class="btn btn-primary" onclick="InvoiceScanner.runScan('api')">Scan with AI</button>
               </div>
+              <!-- Commented out: Local PaddleOCR & Browser OCR fallback were unreliable on compressed multi-column e-Invoice photos
               <div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px;justify-content:space-between;">
                 <div>
                   <div style="font-weight:800;font-size:0.9rem;color:#0f172a;">Local — PaddleOCR</div>
@@ -2694,6 +2695,7 @@
                 </div>
                 <button type="button" class="btn btn-accent" onclick="InvoiceScanner.runScan('local')">Scan Locally (PaddleOCR)</button>
               </div>
+              -->
             </div>
           </div>
 
@@ -3734,10 +3736,12 @@
                 <label id="cfg_ai_endpoint_label">Document AI Processor URL</label>
                 <input type="text" id="cfg_ai_endpoint" class="form-control" placeholder="https://us-documentai.googleapis.com/v1/projects/PROJECT_ID/locations/us/processors/PROCESSOR_ID:process">
               </div>
+              <!-- Commented out: Local PaddleOCR disabled in UI
               <div class="form-group" style="grid-column: 1 / -1;">
                 <label>Local PaddleOCR Server URL</label>
                 <input type="text" id="cfg_paddle_url" class="form-control" placeholder="http://127.0.0.1:8765">
               </div>
+              -->
             </div>
             <button type="button" class="btn btn-primary" style="margin-top: 12px;" onclick="InvoiceScanner.saveOcrSettingsFromForm()">Save Scanner Settings</button>
             </div>
@@ -4042,9 +4046,9 @@
         <div id="stock-scan-queue-count" style="font-size:0.8rem;font-weight:700;color:#334155;margin-bottom:6px;">No pages selected</div>
         <div id="stock-scan-queue" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-bottom:10px;"></div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-bottom:10px;">
+        <div style="display:grid;grid-template-columns:1fr;gap:8px;margin-bottom:10px;">
           <button type="button" class="btn btn-primary" onclick="InvoiceScanner.runStockScan('api')">Scan Stock Book with AI</button>
-          <button type="button" class="btn btn-accent" onclick="InvoiceScanner.runStockScan('local')">Scan Locally (OCR Fallback)</button>
+          <!-- <button type="button" class="btn btn-accent" onclick="InvoiceScanner.runStockScan('local')">Scan Locally (OCR Fallback)</button> -->
         </div>
 
         <div id="stock-scan-status" style="display:none;padding:10px 12px;border-radius:8px;border:1px solid #bfdbfe;font-size:0.82rem;font-weight:600;"></div>
